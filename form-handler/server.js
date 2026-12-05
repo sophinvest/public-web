@@ -28,7 +28,7 @@ const { validateFields, buildCf7Mail, fieldValue, escapeHtml, stripCrlf, EMAIL_R
 const sites = require('./sites.json');
 const forms = {};
 for (const f of fs.readdirSync(path.join(__dirname, 'forms'))) {
-  if (f.endsWith('.json')) { const j = require(path.join(__dirname, 'forms', f)); forms[`${j.site}-${j.id}`] = j; }
+  if (f.endsWith('.json')) { const j = require(path.join(__dirname, 'forms', f)); j.id = Number(j.id); forms[`${j.site}-${j.id}`] = j; }
 }
 
 const env = process.env;
