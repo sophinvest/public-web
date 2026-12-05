@@ -1,0 +1,39 @@
+# Static site plus a proxy to the form handler (SOP-12388).
+# FORM_HANDLER_URL and FORM_SITE_KEY are set per app in Coolify and filled in when the container starts.
+server {
+    listen 80;
+    server_name localhost;
+    root /usr/share/nginx/html;
+
+    location / {
+        index index.html index.htm;
+    }
+
+    # Contact Form 7 posts here (the WordPress REST address the page scripts already use).
+    location /wp-json/contact-form-7/ {
+        resolver 1.1.1.1 8.8.8.8 valid=300s ipv6=off;
+        set $form_handler "${FORM_HANDLER_URL}";
+        proxy_pass $form_handler;
+        proxy_ssl_server_name on;
+        proxy_set_header Host $proxy_host;
+        proxy_set_header X-Form-Site "${FORM_SITE_KEY}";
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        client_max_body_size 2m;
+        proxy_read_timeout 60s;
+    }
+
+    # The Elementor / 10Web form on sophinvest.com posts here.
+    location = /wp-admin/admin-ajax.php {
+        resolver 1.1.1.1 8.8.8.8 valid=300s ipv6=off;
+        set $form_handler "${FORM_HANDLER_URL}";
+        proxy_pass $form_handler;
+        proxy_ssl_server_name on;
+        proxy_set_header Host $proxy_host;
+        proxy_set_header X-Form-Site "${FORM_SITE_KEY}";
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        client_max_body_size 2m;
+        proxy_read_timeout 60s;
+    }
+}

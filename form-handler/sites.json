@@ -1,0 +1,82 @@
+{
+ "vrm": {
+  "domain": "vacationrentalmanagement.us",
+  "recaptchaSiteKey": "6LccmKUZAAAAANF8WGy1HXKhxVCO4S5NNOChjnm8",
+  "smtp": {
+   "host": "smtp.gmail.com",
+   "port": 465,
+   "secure": true,
+   "auth": true,
+   "user": "jean@gottschalk.us"
+  },
+  "from": {
+   "email": "jean@sophinvest.com",
+   "forced": true,
+   "name": "VRM"
+  }
+ },
+ "sophinvest": {
+  "domain": "sophinvest.com",
+  "recaptchaSiteKey": "6LfkhDosAAAAANi1ID8qoLWbHnYbv_9fZQzDdF7K",
+  "smtp": {
+   "host": "aspmx.l.google.com",
+   "port": 25,
+   "secure": false,
+   "auth": false,
+   "user": null
+  },
+  "from": {
+   "email": "mail@sophinvest.com",
+   "forced": true,
+   "name": "Sophinvest"
+  }
+ },
+ "smvr": {
+  "domain": "sellmyvacationrental.com",
+  "recaptchaSiteKey": null,
+  "smtp": {
+   "host": "smtp.gmail.com",
+   "port": 465,
+   "secure": true,
+   "auth": true,
+   "user": "jean@gottschalk.us"
+  },
+  "from": {
+   "email": "jean@sophinvest.com",
+   "forced": true,
+   "name": "Sell My Vacation Rental"
+  }
+ },
+ "builders": {
+  "domain": "moapavalleybuilders.com",
+  "recaptchaSiteKey": "6LcDASIaAAAAAC3zZIkr-7nlqI8OjD6aPHyiDxqS",
+  "smtp": {
+   "host": "aspmx.l.google.com",
+   "port": 25,
+   "secure": false,
+   "auth": false,
+   "user": null
+  },
+  "from": {
+   "email": "wordpress@moapavalleybuilders.com",
+   "forced": true,
+   "name": "Moapa Valley Builders"
+  }
+ },
+ "law": {
+  "domain": "gottschalk.law",
+  "recaptchaSiteKey": "6Lc3aKItAAAAAPK6RYkPpKgnGAeodmqODNmzpdST",
+  "smtp": {
+   "host": "smtp.gmail.com",
+   "port": 465,
+   "secure": true,
+   "auth": true,
+   "user": "nathalie@gottschalk.law"
+  },
+  "from": {
+   "email": "nathalie@gottschalk.law",
+   "forced": true,
+   "name": "Law Office of Nathalie Gottschalk"
+  }
+ }
+}

@@ -1,0 +1,216 @@
+{
+ "site": "law",
+ "id": "547",
+ "title": "Intake form for PERM",
+ "fields": [
+  {
+   "name": "company",
+   "type": "text",
+   "required": true,
+   "options": null
+  },
+  {
+   "name": "name",
+   "type": "text",
+   "required": true,
+   "options": null
+  },
+  {
+   "name": "contact-position",
+   "type": "text",
+   "required": true,
+   "options": null
+  },
+  {
+   "name": "tel-350",
+   "type": "tel",
+   "required": true,
+   "options": null
+  },
+  {
+   "name": "email-664",
+   "type": "email",
+   "required": true,
+   "options": null
+  },
+  {
+   "name": "ever-filed",
+   "type": "radio",
+   "required": false,
+   "options": [
+    "No",
+    "Yes"
+   ]
+  },
+  {
+   "name": "ever-audited",
+   "type": "radio",
+   "required": false,
+   "options": [
+    "No",
+    "Yes"
+   ]
+  },
+  {
+   "name": "ever-denied",
+   "type": "radio",
+   "required": false,
+   "options": [
+    "No",
+    "Yes"
+   ]
+  },
+  {
+   "name": "number-204",
+   "type": "number",
+   "required": false,
+   "options": null
+  },
+  {
+   "name": "job-title",
+   "type": "text",
+   "required": true,
+   "options": null
+  },
+  {
+   "name": "job-location",
+   "type": "text",
+   "required": true,
+   "options": null
+  },
+  {
+   "name": "minimum-qual",
+   "type": "text",
+   "required": false,
+   "options": null
+  },
+  {
+   "name": "minimum-experience",
+   "type": "text",
+   "required": false,
+   "options": null
+  },
+  {
+   "name": "salary",
+   "type": "text",
+   "required": true,
+   "options": null
+  },
+  {
+   "name": "job-duties",
+   "type": "text",
+   "required": false,
+   "options": null
+  },
+  {
+   "name": "travel",
+   "type": "text",
+   "required": false,
+   "options": null
+  },
+  {
+   "name": "requires-supervision",
+   "type": "radio",
+   "required": false,
+   "options": [
+    "No",
+    "Yes"
+   ]
+  },
+  {
+   "name": "nationality",
+   "type": "text",
+   "required": true,
+   "options": null
+  },
+  {
+   "name": "education",
+   "type": "text",
+   "required": false,
+   "options": null
+  },
+  {
+   "name": "applicant-experience",
+   "type": "text",
+   "required": false,
+   "options": null
+  },
+  {
+   "name": "current-status",
+   "type": "text",
+   "required": false,
+   "options": null
+  },
+  {
+   "name": "denied",
+   "type": "text",
+   "required": false,
+   "options": null
+  },
+  {
+   "name": "sponsored-before",
+   "type": "text",
+   "required": false,
+   "options": null
+  },
+  {
+   "name": "family-relationship",
+   "type": "radio",
+   "required": false,
+   "options": [
+    "No",
+    "Yes"
+   ]
+  },
+  {
+   "name": "ownership-interest",
+   "type": "radio",
+   "required": false,
+   "options": [
+    "No",
+    "Yes"
+   ]
+  },
+  {
+   "name": "your-message",
+   "type": "textarea",
+   "required": false,
+   "options": null
+  }
+ ],
+ "mail": {
+  "subject": "PERM intake form from [company]",
+  "sender": "[name] <[email-664]>",
+  "recipient": "nathalie@gottschalk.law",
+  "body": "Company name: [company]\nContact name: [name]\nContact position: [contact-position]\nContact phone number: [tel-350]\nContact email: [email-664]\nNumber of employees: [number-204]\nCompany ever filed before: [ever-filed]\nCompany ever audited: [ever-audited]\nCompany ever denied: [ever-denied]\n\nPosition:\nPosition job title: [job-title]\nPosition located at: [job-location]\nMinimum qualifications: [minimum-qual]\nMinimum experience: [minimum-experience]\nSalary: [salary]\nJob duties: [job-duties]\nTravel required: [travel]\nRequires supervision of others: [requires-supervision]\n\nApplicant:\nNationality: [nationality]\nEducation: [education]\nExperience: [applicant-experience]\nCurrent status: [current-status]\nDenied before: [denied]\nSponsored before: [sponsored-before]\nFamily Relationship: [family-relationship]\nOwnership interest: [ownership-interest]\n\nAddition message:\n[your-message]\n\n-- \nThis e-mail was sent from a contact form on Law Office of Nathalie Gottschalk (https://www.gottschalk.law)",
+  "additional_headers": "",
+  "use_html": false,
+  "exclude_blank": false
+ },
+ "mail2_active": false,
+ "messages": {
+  "mail_sent_ok": "Thank you for your message. It has been sent.",
+  "mail_sent_ng": "There was an error trying to send your message. Please try again later.",
+  "validation_error": "One or more fields have an error. Please check and try again.",
+  "spam": "There was an error trying to send your message. Please try again later.",
+  "accept_terms": "You must accept the terms and conditions before sending your message.",
+  "invalid_required": "The field is required.",
+  "invalid_too_long": "The field is too long.",
+  "invalid_too_short": "The field is too short.",
+  "upload_failed": "There was an unknown error uploading the file.",
+  "upload_file_type_invalid": "You are not allowed to upload files of this type.",
+  "upload_file_too_large": "The file is too big.",
+  "upload_failed_php_error": "There was an error uploading the file.",
+  "invalid_date": "The date format is incorrect.",
+  "date_too_early": "The date is before the earliest one allowed.",
+  "date_too_late": "The date is after the latest one allowed.",
+  "invalid_number": "The number format is invalid.",
+  "number_too_small": "The number is smaller than the minimum allowed.",
+  "number_too_large": "The number is larger than the maximum allowed.",
+  "quiz_answer_not_correct": "The answer to the quiz is incorrect.",
+  "invalid_email": "The e-mail address entered is invalid.",
+  "invalid_url": "The URL is invalid.",
+  "invalid_tel": "The telephone number is invalid."
+ },
+ "locale": "en_US"
+}

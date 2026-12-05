@@ -1,0 +1,17 @@
+{
+  "name": "public-web-form-handler",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Replacement for the WordPress contact-form back end (Contact Form 7 and the 10Web/Elementor form) used by the static public-web sites (SOP-12388).",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/lib.test.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "multer": "^1.4.5-lts.1",
+    "nodemailer": "^6.9.16"
+  },
+  "engines": { "node": ">=20" }
+}
