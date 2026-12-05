@@ -162,7 +162,7 @@ app.post('/wp-admin/admin-ajax.php', upload, async (req, res) => {
   if (limited(ip)) return res.status(429).json({ success: false, data: { message: EL.error, errors: {}, data: [] } });
   const b = req.body; const errors = {}; const vals = {};
   for (const f of EL.fields) {
-    const v = fieldValue(b[`form_fields[${f.id}]`]); vals[f.id] = v;
+    const v = fieldValue((b.form_fields && b.form_fields[f.id]) !== undefined ? b.form_fields[f.id] : b[`form_fields[${f.id}]`]); vals[f.id] = v;
     if (v === '') errors[f.id] = EL.required; else if (f.type === 'email' && !EMAIL_RE.test(v)) errors[f.id] = EL.invalid;
   }
   if (Object.keys(errors).length) return res.json({ success: false, data: { message: EL.invalid, errors, data: [] } });
