@@ -86,10 +86,10 @@ app.post("/portal/login", (req, res) => {
   const t = loadTenants().find((x) => x.email === email);
   const ok = L.verifyPassword(req.body.password, t ? t.passwordHash : L.hashPassword("x", "00")); // constant-ish work either way
   if (!t || !ok) return res.status(401).send(V.portalLogin({ error: "That email and password do not match." }));
-  res.set("Set-Cookie", `ss66=${L.makeSession(email, SESSION_SECRET)}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=28800`);
+  res.set("Set-Cookie", `ss66=${L.makeSession(email, SESSION_SECRET)}; HttpOnly;${req.secure ? " Secure;" : ""} SameSite=Lax; Path=/; Max-Age=28800`);
   res.redirect(303, "/portal");
 });
-app.post("/portal/logout", (_q, res) => { res.set("Set-Cookie", "ss66=; HttpOnly; Secure; Path=/; Max-Age=0"); res.redirect(303, "/portal"); });
+app.post("/portal/logout", (_q, res) => { res.set("Set-Cookie", "ss66=; HttpOnly; Path=/; Max-Age=0"); res.redirect(303, "/portal"); });
 app.post("/portal/pay", async (req, res) => {
   const email = who(req), t = email && loadTenants().find((x) => x.email === email);
   if (!t) return res.redirect(303, "/portal");
