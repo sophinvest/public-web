@@ -5,6 +5,11 @@ server {
     server_name localhost;
     root /usr/share/nginx/html;
 
+    # The old empty WordPress category page that the Portals menu item used to open (SOP-12457).
+    location ^~ /category/uncategorized/ {
+        return 301 /portals/;
+    }
+
     location / {
         index index.html index.htm;
     }
