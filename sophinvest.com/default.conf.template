@@ -7,6 +7,8 @@ server {
 
     # The old empty WordPress category page that the Portals menu item used to open (SOP-12457).
     location ^~ /category/uncategorized/ {
+        # Path-only redirect so the visitor stays on https behind the proxy.
+        absolute_redirect off;
         return 301 /portals/;
     }
 
