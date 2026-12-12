@@ -43,7 +43,7 @@ ${label(560, 512, "OLD US 66", 'font-weight="700" letter-spacing="2"')}
 ${label(180, 190, "Drive between the rows (doors face the drive)")}
 <defs><marker id="ar" markerWidth="8" markerHeight="8" refX="4" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#12263f"/></marker></defs>
 <path d="M125 462 V240" stroke="#12263f" stroke-width="2.5" marker-end="url(#ar)" fill="none"/>
-${label(164, 316, "Entrance from Old US 66", 'font-weight="700"')}${label(164, 334, "Follow the drive up the left side")}
+${label(164, 348, "Entrance from Old US 66", 'font-weight="700"')}${label(164, 366, "Drive up the left side")}
 ${label(x0, yN - 12, "NORTH ROW · S10–S20", 'font-weight="700"')}
 ${label(x0, yS + H + 20, "SOUTH ROW · S1–S9", 'font-weight="700"')}
 ${north}${south}
