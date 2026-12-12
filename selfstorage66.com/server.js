@@ -23,6 +23,7 @@ const app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", true);
 app.get("/healthz", (_q, r) => r.send("ok"));
+app.use("/assets", express.static(path.join(__dirname, "assets"), { maxAge: "7d", index: false }));
 
 // Stripe webhook needs the raw body, so it is registered before the form parser.
 app.post("/portal/stripe-webhook", express.raw({ type: "*/*", limit: "1mb" }), (req, res) => {
