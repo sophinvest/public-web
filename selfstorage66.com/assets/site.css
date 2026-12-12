@@ -56,3 +56,5 @@ button.btn[disabled]{background:#9fb0bf;cursor:not-allowed}.portal{max-width:860
 table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid var(--line);padding:10px 8px;text-align:left}
 .mapcard svg{border:1px solid var(--line);border-radius:14px}
 @media(max-width:780px){.kv{grid-template-columns:1fr}.kv div{border-right:0;border-bottom:1px solid var(--line)}}
+
+.hero p.online{color:var(--navy);font-size:1rem;margin-top:14px}.note{margin-top:16px}
