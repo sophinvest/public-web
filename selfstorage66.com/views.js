@@ -55,7 +55,9 @@ function portalHome({ tenant, payEnabled, flash }) {
   const unitNo = unitNumber(tenant.unit);
   // Tenant-protected map: highlights only this tenant's own unit; never shows occupancy to tenants.
   const map = unitNo ? `<div class="card mapcard"><h2>Where your unit is</h2>${siteMapSvg({ highlight: unitNo })}<p class="legend">Your unit is highlighted. Enter from Old US 66 and follow the drive up the left side. Schematic, not to scale.</p></div>` : "";
-  return page("Your account · SelfStorage66", `<div class="wrap portal"><h1>Your account</h1><p class="sub" style="color:var(--mute);margin:0">${esc(tenant.name || tenant.email)}</p>
+  const pending = !tenant.unit && tenant.pendingSignupId ? `<div class="banner warn" style="margin-top:16px"><b>Your lease is not signed yet.</b> <a href="/rent/sign/${esc(tenant.pendingSignupId)}">Continue signing</a>. Your unit number appears here once the signed lease comes back.</div>` : "";
+  const movein = unitNo ? `<div class="card"><h2>Move-in</h2><ol class="fine" style="margin:0;padding-left:18px;line-height:1.7"><li>Enter from Old US 66 and drive along the left side of the retail building to the storage area in back.</li><li>Find door <b>${esc(tenant.unit)}</b> on the map above.</li><li>Bring your own lock. Put only one lock on the unit (lease paragraph 6).</li><li>The dumpster in the storage area is for the retail suites only (lease paragraph 13).</li><li>Pay rent here in the tenant portal, due on the 1st of each month.</li></ol><p class="legend">Questions? Call ${PHONE}.</p></div>` : "";
+  return page("Your account · SelfStorage66", `<div class="wrap portal"><h1>Your account</h1>${pending}<p class="sub" style="color:var(--mute);margin:0">${esc(tenant.name || tenant.email)}</p>
 ${flash ? `<div class="banner ok" style="margin-top:16px">${esc(flash)}</div>` : ""}
 <div class="kv"><div><small>Unit</small><b>${esc(tenant.unit || "Not yet assigned")}</b></div><div><small>Monthly rent</small><b>${money(tenant.rentCents)}</b></div><div><small>Balance due</small><b>${money(due)}</b></div></div>
 <div class="card"><p class="legend" style="margin-top:0">Balance is entered by our office and may not include very recent payments.</p>
@@ -63,7 +65,48 @@ ${payEnabled && due > 0 ? `<form method="post" action="/portal/pay"><button type
  : `<button class="btn" disabled>Pay online</button><p class="fine">${payEnabled ? "Nothing is due right now." : "Online payment is not switched on yet. No payment can be taken on this page. Please call " + PHONE + " to pay."}</p>`}</div>
 <div class="card"><h2>Before you go to your unit</h2><p style="margin:0">Bring your own lock. We do not provide locks.</p></div>
 ${map}
+${movein}
 <div class="card"><h2>Payment history</h2>${rows ? `<table><tr><th>Date</th><th>Amount</th><th>Status</th></tr>${rows}</table>` : "<p>No payments recorded through this portal yet.</p>"}</div>
 <form method="post" action="/portal/logout"><button type="submit" class="btn ghost" style="margin:0">Log out</button></form></div>`, "portal");
 }
-module.exports = { home, portalLogin, portalHome, page };
+
+// ── Online self sign-up (SOP-12980). Only reachable when SELF_SIGNUP_MODE is "test" or "live". ──
+function rentPage({ mode, errors = {}, values = {}, error, rateText }) {
+  const e = (k) => (errors[k] ? `<div class="err">${esc(errors[k])}</div>` : "");
+  const v = (k) => esc(values[k] || "");
+  const test = mode === "test" ? `<div class="banner warn"><b>Test mode.</b> The payment step is skipped and marked "payment skipped (test)". Nothing is charged.</div>` : "";
+  return page("Rent a unit online · SelfStorage66", `<div class="wrap"><div class="login" style="max-width:720px"><h1>Rent a unit online</h1><p class="sub">Four short steps: your details, payment, sign your lease, then see your unit.</p>
+${test}${error ? `<div class="banner warn"><b>${esc(error)}</b></div>` : ""}
+<div class="formwrap"><form method="post" action="/rent" class="form" novalidate>
+<label for="size">Unit size</label><select id="size" name="size"><option value="10x20">10 × 20 ft (200 sq ft) · ${esc(rateText)}</option></select>
+<div class="row"><div><label for="name">Full name</label><input id="name" name="name" value="${v("name")}" required autocomplete="name">${e("name")}</div>
+<div><label for="phone">Phone</label><input id="phone" name="phone" type="tel" value="${v("phone")}" required autocomplete="tel">${e("phone")}</div></div>
+<label for="email">Email</label><input id="email" name="email" type="email" value="${v("email")}" required autocomplete="email">${e("email")}
+<label for="street">Mailing address</label><input id="street" name="street" value="${v("street")}" required autocomplete="address-line1" placeholder="Street">${e("street")}
+<div class="row"><div><label for="city">City</label><input id="city" name="city" value="${v("city")}" required autocomplete="address-level2">${e("city")}</div>
+<div><label for="state">State</label><input id="state" name="state" value="${v("state")}" maxlength="2" required autocomplete="address-level1" placeholder="NM">${e("state")}</div>
+<div><label for="zip">ZIP</label><input id="zip" name="zip" value="${v("zip")}" maxlength="5" required autocomplete="postal-code">${e("zip")}</div></div>
+<label for="items">What will you store?</label><input id="items" name="items" value="${v("items")}" required placeholder="For example: furniture, boxes, garden tools">${e("items")}
+<label for="moveIn">Move-in date <span class="opt">(optional, default today)</span></label><input id="moveIn" name="moveIn" type="date" value="${v("moveIn")}">${e("moveIn")}
+<h2 style="margin:22px 0 4px;font-size:18px">Create your tenant login</h2>
+<div class="row"><div><label for="password">Password</label><input id="password" name="password" type="password" required autocomplete="new-password">${e("password")}</div>
+<div><label for="password2">Repeat password</label><input id="password2" name="password2" type="password" required autocomplete="new-password">${e("password2")}</div></div>
+<input type="text" name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true">
+<div class="card" style="margin:18px 0"><b>Payment</b><p class="fine" style="margin:6px 0 0">${mode === "test" ? "Switched off in test mode: this step is skipped." : "Pay first month and the $50 cleaning deposit here."} Your unit number is shown after you sign your lease.</p></div>
+<button type="submit" class="btn">Continue to your lease</button>
+<p class="fine">Next you review and sign the lease on this page. Your unit is held for 60 minutes while you sign. You never need to send us an email.</p></form></div></div></div>`, "home");
+}
+
+function signPage({ siteId, embedUrl, signingUrl, holdUntil, mode }) {
+  return page("Sign your lease · SelfStorage66", `<div class="wrap"><h1 style="margin-top:28px">Sign your lease</h1>
+<p class="sub" style="color:var(--mute)">Read the lease, fill in the boxes and sign. Your unit is held until ${esc(holdUntil)}. When you finish, your unit number appears here.</p>
+${mode === "test" ? `<div class="banner warn"><b>Test mode.</b> Payment skipped (test).</div>` : ""}
+<div class="card" style="padding:0;overflow:hidden"><iframe title="Sign your lease" src="${esc(embedUrl)}" style="width:100%;height:80vh;min-height:620px;border:0" allow="clipboard-write"></iframe></div>
+<p class="fine">Trouble with the signing screen? <a href="${esc(signingUrl)}" target="_blank" rel="noopener">Open it in its own page</a>, or call <a href="${TEL}">${PHONE}</a>. <a href="/rent/done/${esc(siteId)}">I have finished signing</a></p></div>`, "home");
+}
+
+function rentMessage({ title, message, link }) {
+  return page(title + " · SelfStorage66", `<div class="wrap"><div class="login"><h1>${esc(title)}</h1><p class="sub">${esc(message)}</p>${link ? `<p><a class="btn" href="${esc(link.href)}">${esc(link.text)}</a></p>` : ""}<p class="note">Questions? Call <a href="${TEL}">${PHONE}</a>.</p></div></div>`, "home");
+}
+
+module.exports = { home, portalLogin, portalHome, page, rentPage, signPage, rentMessage };
