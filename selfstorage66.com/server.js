@@ -105,39 +105,62 @@ app.post("/rent", signupOn, async (req, res) => {
   if (tenants.some((x) => x.email === v.value.email)) {
     return res.status(409).send(V.rentPage({ mode: m, errors: { email: "That email already has a tenant login. Log in at the tenant portal." }, values: req.body, rateText }));
   }
-  const pay = S.paymentStep(m, payEnabled);
-  if (!pay.ok) return res.status(503).send(V.rentMessage({ title: "Online rental is not open yet", message: pay.reason }));
   if (!admin.configured) return res.status(503).send(V.rentMessage({ title: "Online rental is not open yet", message: "Please call 505-375-3883 to rent a unit." }));
   // Details are kept (password only as a hash) until the tenant picks a unit; no unit is held and no login exists yet (SOP-12993).
   const siteId = require("crypto").randomUUID();
   const { password, ...details } = v.value;
-  saveSignups([...loadSignups().filter((x) => Date.now() - Date.parse(x.at) < 24 * 3600e3 || x.adminId), { id: siteId, stage: "pick", email: v.value.email, details,
-    passwordHash: L.hashPassword(password), payment: pay.payment, label: pay.label, at: new Date().toISOString() }]);
-  res.redirect(303, `/rent/pick/${siteId}`);
+  saveSignups([...loadSignups().filter((x) => Date.now() - Date.parse(x.at) < 24 * 3600e3 || x.adminId), { id: siteId, stage: "payment", email: v.value.email, details,
+    passwordHash: L.hashPassword(password), at: new Date().toISOString() }]);
+  // This cookie binds all subsequent steps to the browser that entered the details.
+  res.set("Set-Cookie", `ss66signup=${L.makeSession(siteId, SESSION_SECRET)}; HttpOnly;${req.secure ? " Secure;" : ""} SameSite=Lax; Path=/rent; Max-Age=7200`);
+  res.redirect(303, `/rent/payment/${siteId}`);
 });
 
-const pickable = (sg) => sg && sg.stage === "pick" && Date.now() - Date.parse(sg.at) < S.PICK_WINDOW_MS;
+const ownsSignup = (req, sg) => sg && L.readSession(cookie(req, "ss66signup"), SESSION_SECRET) === sg.id;
+const paymentInput = (sg) => ({ ...sg.details, test: S.mode() === "test", returnUrl: `${BASE}/rent/done/${sg.id}` });
+app.get("/rent/payment/:id", signupOn, (req, res) => {
+  const sg = findSignup(req.params.id);
+  if (!ownsSignup(req, sg)) return res.status(404).end();
+  if (S.paymentComplete(sg)) return res.redirect(303, `/rent/pick/${sg.id}`);
+  res.set("Cache-Control", "no-store").send(V.paymentPage({ siteId: sg.id, mode: S.mode() }));
+});
+app.post("/rent/payment/:id", signupOn, async (req, res) => {
+  const sg = findSignup(req.params.id);
+  if (!ownsSignup(req, sg)) return res.status(404).end();
+  if (S.paymentComplete(sg)) return res.redirect(303, `/rent/pick/${sg.id}`);
+  if (sg.stage !== "payment" || Date.now() - Date.parse(sg.at) >= S.PICK_WINDOW_MS) return pickGone(res);
+  const pay = S.paymentStep(S.mode());
+  if (!pay.ok) return res.status(503).send(V.rentMessage({ title: "Payment unavailable", message: pay.reason }));
+  const r = await admin.testPayment(paymentInput(sg)).catch(() => null);
+  if (!r?.ok || !r.json.paymentToken) return res.status(503).send(V.rentMessage({ title: "Payment unavailable", message: "Test payment could not be confirmed. No unit availability has been loaded." }));
+  saveSignups(loadSignups().map((x) => x.id === sg.id ? { ...x, stage: "pick", payment: pay.payment, label: pay.label, paymentToken: r.json.paymentToken, paymentExpires: r.json.expires } : x));
+  res.redirect(303, `/rent/pick/${sg.id}`);
+});
+
+const pickable = (sg) => sg && S.paymentComplete(sg) && sg.stage === "pick" && Date.now() - Date.parse(sg.at) < S.PICK_WINDOW_MS;
 const pickGone = (res) => res.status(410).send(V.rentMessage({ title: "This sign-up has timed out", message: "Please start again. Nothing was charged and no unit is held.", link: { href: "/rent", text: "Start again" } }));
 
 // Pick screen: the only place free/rented units are shown, reached only after the details were entered.
 app.get("/rent/pick/:id", signupOn, async (req, res) => {
   const sg = findSignup(req.params.id);
-  if (!sg) return res.status(404).send(V.rentMessage({ title: "Not found", message: "We could not find that sign-up." }));
+  if (!ownsSignup(req, sg)) return res.status(404).send(V.rentMessage({ title: "Not found", message: "We could not find that sign-up." }));
+  if (!S.paymentComplete(sg) && !sg.adminId) return res.redirect(303, `/rent/payment/${sg.id}`);
   if (!pickable(sg)) return sg.adminId ? res.redirect(303, `/rent/sign/${sg.id}`) : pickGone(res);
-  const free = S.freeUnitMap(await admin.units().catch(() => null));
+  const free = S.freeUnitMap(await admin.units(sg.paymentToken).catch(() => null));
   res.set("Cache-Control", "no-store").send(V.pickPage({ siteId: sg.id, free, mode: S.mode(), error: req.query.taken ? "That unit was just taken. Please pick another." : "" }));
 });
 
 app.post("/rent/pick/:id", signupOn, async (req, res) => {
   const sg = findSignup(req.params.id);
-  if (!sg) return res.status(404).send(V.rentMessage({ title: "Not found", message: "We could not find that sign-up." }));
+  if (!ownsSignup(req, sg)) return res.status(404).send(V.rentMessage({ title: "Not found", message: "We could not find that sign-up." }));
+  if (!S.paymentComplete(sg) && !sg.adminId) return res.redirect(303, `/rent/payment/${sg.id}`);
   if (!pickable(sg)) return sg.adminId ? res.redirect(303, `/rent/sign/${sg.id}`) : pickGone(res);
   if (limited("pick:" + req.ip, 40)) return res.status(429).send(V.rentMessage({ title: "Too many tries", message: "Please wait a little and try again, or call 505-375-3883." }));
   const label = String(req.body.unit || "").trim().toUpperCase();
   let unitId;
   if (label) {
     // The chosen unit must be free right now; the admin check inside its locked transaction is the final word.
-    const free = S.freeUnitMap(await admin.units().catch(() => null));
+    const free = S.freeUnitMap(await admin.units(sg.paymentToken).catch(() => null));
     unitId = free && free[label];
     if (free && !unitId) return res.redirect(303, `/rent/pick/${sg.id}?taken=1`);
     // map list unavailable: fall through to automatic assignment
@@ -147,12 +170,12 @@ app.post("/rent/pick/:id", signupOn, async (req, res) => {
   const d = sg.details, m = S.mode();
   const r = await admin.begin({
     name: d.name, email: d.email, phone: d.phone, address: d.address, itemsStored: d.itemsStored,
-    startDate: d.startDate, payment: sg.payment, test: m === "test", returnUrl: `${BASE}/rent/done/${sg.id}`, ...(unitId ? { unitId } : {}),
+    startDate: d.startDate, paymentToken: sg.paymentToken, test: m === "test", returnUrl: `${BASE}/rent/done/${sg.id}`, ...(unitId ? { unitId } : {}),
   });
   if (!r.ok) {
     if (r.json?.code === "unit_taken") return res.redirect(303, `/rent/pick/${sg.id}?taken=1`);
     console.error("sign-up begin failed:", r.status, JSON.stringify(r.json));
-    const msg = r.json?.code === "no_unit_available" ? "We have no unit free right now. Please call 505-375-3883." : "We could not prepare your lease. Nothing was charged and no unit is held. Please try again or call 505-375-3883.";
+    const msg = r.json?.code === "no_unit_available" ? "We have no unit free right now. Please call 505-375-3883." : "We could not prepare your lease. No unit is held. If a payment was taken, please call 505-375-3883 for a refund.";
     return res.status(r.status === 409 ? 409 : 502).send(V.rentMessage({ title: "We could not start your rental", message: msg + (m === "test" ? ` [test mode detail: admin answered ${r.status} ${r.json?.code || ""}]` : "") }));
   }
   // The login exists now; the portal shows no unit until the signed lease comes back.
@@ -168,14 +191,14 @@ const findSignup = (id) => (S.UUID.test(id) ? loadSignups().find((x) => x.id ===
 
 app.get("/rent/sign/:id", signupOn, async (req, res) => {
   const sg = findSignup(req.params.id);
-  if (!sg) return res.status(404).send(V.rentMessage({ title: "Not found", message: "We could not find that sign-up." }));
+  if (!ownsSignup(req, sg)) return res.status(404).send(V.rentMessage({ title: "Not found", message: "We could not find that sign-up." }));
   if (!sg.adminId) return res.redirect(303, `/rent/pick/${sg.id}`);
   const st = await admin.status(sg.adminId);
   const s = st.json || {};
   if (s.state === "signed") return res.redirect(303, `/rent/done/${sg.id}`);
   if (s.state === "awaiting_signature" && s.embedUrl) return res.send(V.signPage({ siteId: sg.id, embedUrl: s.embedUrl, signingUrl: s.signingUrl, holdUntil: new Date(s.holdUntil).toLocaleString("en-US", { timeZone: "America/Denver", dateStyle: "medium", timeStyle: "short" }) + " Mountain time", mode: S.mode() }));
   if (s.state === "expired" || s.state === "declined" || s.state === "not_found") {
-    return res.send(V.rentMessage({ title: "Your hold has ended", message: "The unit was released because the lease was not signed in time. Nothing was charged. You can start again.", link: { href: "/rent", text: "Start again" } }));
+    return res.send(V.rentMessage({ title: "Your hold has ended", message: "The unit was released because the lease was not signed in time. A test payment needs no refund. Any real payment is flagged for a refund. You can start again.", link: { href: "/rent", text: "Start again" } }));
   }
   res.status(502).send(V.rentMessage({ title: "One moment", message: "We could not check your lease just now. Please refresh in a few seconds." }));
 });
@@ -183,7 +206,7 @@ app.get("/rent/sign/:id", signupOn, async (req, res) => {
 // The signing screen sends the tenant here when they finish. The lease may take a few seconds to come back complete.
 app.get("/rent/done/:id", signupOn, async (req, res) => {
   const sg = findSignup(req.params.id);
-  if (!sg) return res.status(404).send(V.rentMessage({ title: "Not found", message: "We could not find that sign-up." }));
+  if (!ownsSignup(req, sg)) return res.status(404).send(V.rentMessage({ title: "Not found", message: "We could not find that sign-up." }));
   if (!sg.adminId) return res.redirect(303, `/rent/pick/${sg.id}`);
   let s = {};
   for (let i = 0; i < 8; i++) {
@@ -235,5 +258,5 @@ app.post("/portal/pay", async (req, res) => {
   res.redirect(303, j.url);
 });
 
-if (require.main === module) app.listen(process.env.PORT || 3000, () => console.log("selfstorage66 up", { payEnabled, rateText }));
+if (require.main === module) app.listen(process.env.PORT || 3000, process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1", () => console.log("selfstorage66 up", { payEnabled, rateText }));
 module.exports = app;

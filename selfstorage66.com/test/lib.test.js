@@ -54,15 +54,25 @@ test("portal shows the map for a tenant with a unit, not for one without", () =>
 
 // SOP-12980: online self sign-up (site side).
 const S = require("../signup");
-test("sign-up is off unless the mode is test or live", () => {
-  assert.equal(S.mode({}), "off"); assert.equal(S.mode({ SELF_SIGNUP_MODE: "bogus" }), "off");
-  assert.equal(S.mode({ SELF_SIGNUP_MODE: "test" }), "test"); assert.equal(S.mode({ SELF_SIGNUP_MODE: "live" }), "live");
+test("sign-up fails closed in live mode and test mode cannot run in production or indefinitely", () => {
+  const local = { SELF_SIGNUP_MODE: "test", PUBLIC_BASE_URL: "http://localhost:3100", SELF_SIGNUP_TEST_UNTIL: new Date(Date.now() + 3600e3).toISOString() };
+  assert.equal(S.mode({}), "off");
+  assert.equal(S.mode({ SELF_SIGNUP_MODE: "live", STRIPE_SECRET_KEY: "configured", STRIPE_WEBHOOK_SECRET: "configured" }), "off");
+  assert.equal(S.mode(local), "test");
+  assert.equal(S.mode({ ...local, NODE_ENV: "production" }), "off");
+  assert.equal(S.mode({ ...local, PUBLIC_BASE_URL: "https://selfstorage66.com" }), "off");
+  assert.equal(S.mode({ ...local, SELF_SIGNUP_TEST_UNTIL: "" }), "off");
+  assert.equal(S.mode({ ...local, SELF_SIGNUP_TEST_UNTIL: new Date(Date.now() - 1).toISOString() }), "off");
+  assert.equal(S.mode({ ...local, SELF_SIGNUP_TEST_UNTIL: new Date(Date.now() + 3 * 3600e3).toISOString() }), "off");
 });
-test("payment step: skipped and marked in test mode, refused in live mode until payment exists, absent when off", () => {
-  assert.deepEqual(S.paymentStep("test", false), { ok: true, payment: "skipped_test", label: "Payment skipped (test)" });
-  assert.equal(S.paymentStep("live", false).ok, false);
-  assert.equal(S.paymentStep("live", true).ok, false, "live with a processor is still a placeholder");
-  assert.equal(S.paymentStep("off", false).ok, false);
+test("test payment is explicit; a plain paid flag never grants map access", () => {
+  assert.equal(S.paymentStep("test").payment, "completed_test");
+  assert.equal(S.paymentStep("live").ok, false);
+  assert.equal(S.paymentComplete({ payment: "paid" }), false);
+  assert.equal(S.paymentComplete({ payment: "completed_test", paymentToken: "receipt", paymentExpires: Date.now() + 10000 }), true);
+  assert.equal(S.paymentComplete({ payment: "completed_test", paymentToken: "receipt", paymentExpires: Date.now() - 1 }), false);
+  const html = V.paymentPage({ siteId: "x", mode: "test" });
+  assert.ok(html.includes("Complete test payment") && html.includes("$199") && !html.includes("data-unit"));
 });
 test("sign-up validation", () => {
   const good = { name: "Ann Lee", email: "A@B.co", phone: "505 555 1212", street: "1 Main St", city: "Edgewood", state: "nm", zip: "87015", items: "Furniture", password: "longenough", password2: "longenough" };

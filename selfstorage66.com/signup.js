@@ -4,11 +4,16 @@
 // screen. The unit number of the signed lease comes back from admin and is stored only once the lease is signed.
 const L = require("./lib");
 
-// off  = the public "Rent online" path does not exist (the live setting until Jean turns payment on)
-// test = reachable, payment step is skipped and marked "payment skipped (test)"
-// live = payment is taken first; refused until online payment is switched on
-const MODES = ["off", "test", "live"];
-const mode = (env = process.env) => (MODES.includes(env.SELF_SIGNUP_MODE) ? env.SELF_SIGNUP_MODE : "off");
+// Live payment is a separate integration (SOP-12977). Stripe rent-collection keys do not enable signup.
+const paymentVendorConfigured = () => false;
+function mode(env = process.env) {
+  if (env.SELF_SIGNUP_MODE === "live") return paymentVendorConfigured() ? "live" : "off";
+  if (env.SELF_SIGNUP_MODE !== "test" || env.NODE_ENV === "production") return "off";
+  let host; try { host = new URL(env.PUBLIC_BASE_URL).hostname; } catch { return "off"; }
+  const until = Date.parse(env.SELF_SIGNUP_TEST_UNTIL);
+  return ["localhost", "127.0.0.1"].includes(host) && until > Date.now() && until <= Date.now() + 2 * 3600e3 ? "test" : "off";
+}
+const paymentComplete = (sg) => !!sg?.paymentToken && sg.paymentExpires > Date.now() && sg.payment === "completed_test";
 
 function validateSignup(b) {
   const errors = {};
@@ -34,25 +39,19 @@ function validateSignup(b) {
   return { ok: Object.keys(errors).length === 0, errors, value };
 }
 
-// Payment step. Real payment does not exist yet (no processor, SOP-12977), so this is a switched-off placeholder.
-// In test mode it is skipped and marked. In live mode it refuses, so nobody gets a unit without paying.
-function paymentStep(m, payEnabled) {
-  if (m === "test") return { ok: true, payment: "skipped_test", label: "Payment skipped (test)" };
-  if (m === "live" && payEnabled) {
-    // PLACEHOLDER: when a processor is connected, create the checkout here and continue only after the signed
-    // "paid" webhook. Until then live mode refuses rather than hand out a unit unpaid.
-    return { ok: false, reason: "Online payment is being connected. Please call 505-375-3883 to rent a unit." };
-  }
-  return { ok: false, reason: "Online payment is not switched on yet. Please call 505-375-3883 to rent a unit." };
+// A test still has an explicit payment screen and requires admin confirmation before any map request.
+function paymentStep(m) {
+  if (m === "test") return { ok: true, payment: "completed_test", label: "Payment completed (test — no charge)" };
+  return { ok: false, reason: "Online payment is not connected yet. Please call 505-375-3883 to rent a unit." };
 }
 
 function adminClient(env = process.env, fetchImpl = fetch) {
   const base = (env.ADMIN_BASE_URL || "https://admin.sophinvest.com").replace(/\/+$/, "");
-  const secret = env.STORAGE_SIGNUP_SECRET || "";
-  const call = async (method, path, body) => {
+  const secret = env.STORAGE_SIGNUP_SECRET || env.ADMIN_SECRET || "";
+  const call = async (method, path, body, paymentToken, adminOnly = false) => {
     if (!secret) return { ok: false, status: 503, json: { error: "not configured" } };
     const r = await fetchImpl(base + path, {
-      method, headers: { "x-storage-signup-secret": secret, "content-type": "application/json" },
+      method, headers: { [env.STORAGE_SIGNUP_SECRET && !adminOnly ? "x-storage-signup-secret" : "x-admin-secret"]: adminOnly ? env.ADMIN_SECRET : secret, "content-type": "application/json", ...(paymentToken ? { "x-storage-payment-token": paymentToken } : {}) },
       body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(60000),
     });
     let json = {}; try { json = await r.json(); } catch {}
@@ -60,7 +59,8 @@ function adminClient(env = process.env, fetchImpl = fetch) {
   };
   return {
     begin: (b) => call("POST", "/api/storage-signup", b),
-    units: () => call("GET", "/api/storage-signup/units"),
+    units: (token) => call("GET", "/api/storage-signup/units", null, token),
+    testPayment: (b) => env.ADMIN_SECRET ? call("POST", "/api/storage-signup", { ...b, action: "test_payment", test: true }, null, true) : Promise.resolve({ ok: false, status: 503, json: {} }),
     status: (id) => call("GET", `/api/storage-signup/${encodeURIComponent(id)}`),
     cancel: (id) => call("DELETE", `/api/storage-signup/${encodeURIComponent(id)}`),
     configured: !!secret,
@@ -77,4 +77,4 @@ function freeUnitMap(resp) {
 }
 const PICK_WINDOW_MS = 2 * 3600e3; // details entered but no unit picked yet: the pick screen stays valid this long
 
-module.exports = { freeUnitMap, PICK_WINDOW_MS, mode, validateSignup, paymentStep, adminClient, UUID };
+module.exports = { freeUnitMap, PICK_WINDOW_MS, mode, paymentComplete, paymentVendorConfigured, validateSignup, paymentStep, adminClient, UUID };
