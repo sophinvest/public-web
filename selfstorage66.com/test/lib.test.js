@@ -43,7 +43,7 @@ test("map labels S1-S20 and A-E and highlights only the given unit", () => {
   assert.equal((svg.match(/stroke-width="3"/g) || []).length, 1);
 });
 test("public home page shows no map and no occupancy", () => {
-  const h = V.home({ rateText: "Call for current rate" });
+  const h = V.home({ rateText: "$149 per month" });
   assert.ok(!h.includes("data-unit") && !/free|SAMPLE|occupan/i.test(h.replace(/free-form/g, "")));
 });
 test("portal shows the map for a tenant with a unit, not for one without", () => {
@@ -101,4 +101,9 @@ test("home page only promises online renting and payment when they are switched 
   const live = V.home({ rateText: "x", signupOn: true, payEnabled: true });
   assert.ok(live.includes("Rent online, any time.") && live.includes("Pay rent online") && live.includes('href="/rent"'));
   assert.ok(V.home({ rateText: "x", signupOn: true }).includes("Rent online") && !V.home({ rateText: "x", signupOn: true }).includes("Pay rent online"));
+});
+test("price and favicon are on every page (SOP-12994)", () => {
+  const pages = [V.home({ rateText: "$149 per month" }), V.portalLogin({}), V.rentMessage({ title: "t", message: "m" })];
+  for (const p of pages) assert.ok(p.includes('href="/favicon.ico"') && p.includes("apple-touch-icon") && p.includes("favicon.svg"));
+  assert.ok(pages[0].includes("$149 per month") && pages[0].includes("$50 one-time cleaning deposit") && !pages[0].includes("Call for current rate"));
 });

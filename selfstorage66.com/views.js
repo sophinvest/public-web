@@ -1,6 +1,6 @@
 // SelfStorage66.com pages, "Clean Light" design (SOP-12979, chosen by Jean from the SOP-12976 comparison).
 // Rules: no live occupancy or free-unit count on any public page; the unit site map is tenant-only (portal);
-// the rate always reads "Call for current rate" until Jean sets one; address stays as the live site had it until Jean answers.
+// the rate is $149/month (SOP-12994); address stays as the live site had it until Jean answers.
 const fs = require("fs");
 const path = require("path");
 const { esc } = require("./lib");
@@ -11,7 +11,7 @@ const asset = (f) => fs.readFileSync(path.join(__dirname, "illustrations", f), "
 const FRONT_SVG = asset("front.svg.frag"), ROW_SVG = asset("row.svg.frag");
 
 const page = (title, body, active = "") => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
-<link rel="preload" href="/assets/Inter-400.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/assets/site.css"></head><body>
+<link rel="preload" href="/assets/Inter-400.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/assets/site.css"><link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png"></head><body>
 <header class="nav"><a class="brand" href="/"><i>66</i>SelfStorage66</a><nav><a${active === "home" ? ' class="on"' : ""} href="/">Rent a unit</a><a${active === "portal" ? ' class="on"' : ""} href="/portal">Tenant portal</a><a class="call" href="${TEL}">${PHONE}</a></nav></header>
 ${body}
 <footer><div class="wrap"><span>Edgewood Center · ${esc(ADDRESS)}</span><a href="${TEL}">${PHONE}</a></div></footer></body></html>`;
@@ -25,7 +25,7 @@ function home({ rateText, errors = {}, values = {}, result, signupOn = false, pa
   return page("SelfStorage66 · Edgewood Center self storage", `
 <div class="wrap"><div class="hero"><div class="g"><div><span class="pill">Available now</span><h1>Storage units that are easy to reach.</h1><p>10×20 units in back of Edgewood Center on Old US 66. Drive along the left side of the building.</p>${signupOn ? `<p class="online"><b>Rent online, any time.</b> No office visit needed, and you can get to your unit any time of day.</p>` : `<p class="online"><b>Request a unit online, any time.</b> We confirm availability and send your lease.</p>`}<p style="margin-top:22px"><a class="btn" href="${signupOn ? "/rent" : "#request"}">Get your unit now</a><a class="btn ghost" href="${TEL}">Call ${PHONE}</a></p></div>
 <div class="art">${FRONT_SVG}<div class="cap">Illustration, not a photograph</div></div></div></div>
-<div class="stats"><div><small>Unit size</small><b>10 × 20 ft</b></div><div><small>Floor area</small><b>200 sq ft</b></div><div><small>Monthly rate</small><b>${esc(rateText)}</b></div><div><small>Location</small><b>In back</b></div></div>
+<div class="stats"><div><small>Unit size</small><b>10 × 20 ft</b></div><div><small>Floor area</small><b>200 sq ft</b></div><div><small>Monthly rate</small><b>${esc(rateText)}</b><span class="fine" style="display:block">plus $50 one-time cleaning deposit ($199 due at move-in). 6-month first term, then month to month.</span></div><div><small>Location</small><b>In back</b></div></div>
 <section class="split"><div><h2>Behind the building, down the left-side drive</h2><p>Edgewood Center, ${esc(ADDRESS)}. The units are behind the retail building. Pull in along the left side and follow the drive back.</p></div><div>${ROW_SVG}<div class="legend" style="padding-top:6px">Illustration of the 10×20 unit row. Not a photograph.</div></div></section>
 <section><h2>How renting works</h2><div class="steps">${signupOn ? `<div class="step"><div class="n">1</div><b>Rent online</b><p>Your details and desired move-in date.</p></div><div class="step"><div class="n">2</div><b>Sign your lease</b><p>Review and sign the rental agreement on the site.</p></div>` : `<div class="step"><div class="n">1</div><b>Send a request</b><p>Your details and desired move-in date.</p></div><div class="step"><div class="n">2</div><b>We confirm</b><p>We confirm availability and send the rental agreement.</p></div>`}<div class="step"><div class="n">3</div>${payEnabled ? "<b>Pay rent online</b><p>Tenants log in to the portal to see their unit and pay rent.</p>" : "<b>Log in to see your unit and balance</b><p>Tenants log in to the portal to see their unit and balance.</p>"}</div></div><p class="note">Bring your own lock. We do not provide locks.</p></section>
 <section id="request"><h2>Get your unit now</h2>${banner}<div class="formwrap"><form method="post" action="/book" class="form" novalidate>
