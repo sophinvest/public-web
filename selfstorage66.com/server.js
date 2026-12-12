@@ -153,7 +153,7 @@ app.post("/rent/pick/:id", signupOn, async (req, res) => {
     if (r.json?.code === "unit_taken") return res.redirect(303, `/rent/pick/${sg.id}?taken=1`);
     console.error("sign-up begin failed:", r.status, JSON.stringify(r.json));
     const msg = r.json?.code === "no_unit_available" ? "We have no unit free right now. Please call 505-375-3883." : "We could not prepare your lease. Nothing was charged and no unit is held. Please try again or call 505-375-3883.";
-    return res.status(r.status === 409 ? 409 : 502).send(V.rentMessage({ title: "We could not start your rental", message: msg }));
+    return res.status(r.status === 409 ? 409 : 502).send(V.rentMessage({ title: "We could not start your rental", message: msg + (m === "test" ? ` [test mode detail: admin answered ${r.status} ${r.json?.code || ""}]` : "") }));
   }
   // The login exists now; the portal shows no unit until the signed lease comes back.
   tenants.push({ email: sg.email, name: d.name, phone: d.phone, unit: null, rentCents: null, balanceCents: 0,
