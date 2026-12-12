@@ -6,7 +6,7 @@ const path = require("path");
 const { esc } = require("./lib");
 const { siteMapSvg, unitNumber } = require("./sitemap");
 const PHONE = "505-375-3883", TEL = "tel:+15053753883";
-const ADDRESS = "1943 E Hwy 333, Edgewood, NM"; // TODO: Jean to confirm vs "1943 Old US 66 (NM 333)" (SOP-12421 card)
+const ADDRESS = "1943 Old US 66 (NM 333), Edgewood, NM 87015"; // Jean, SOP-12979: Old US 66 is how it is known; NM 333 in parentheses so people with that address find it
 const asset = (f) => fs.readFileSync(path.join(__dirname, "illustrations", f), "utf8");
 const FRONT_SVG = asset("front.svg.frag"), ROW_SVG = asset("row.svg.frag");
 
