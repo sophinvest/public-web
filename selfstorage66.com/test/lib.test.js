@@ -106,7 +106,7 @@ test("price and favicon are on every page (SOP-12994)", () => {
   const pages = [V.home({ rateText: "$149 per month" }), V.portalLogin({}), V.rentMessage({ title: "t", message: "m" })];
   for (const p of pages) assert.ok(p.includes('href="/favicon.ico"') && p.includes("apple-touch-icon") && p.includes("favicon.svg"));
   assert.ok(pages[0].includes("$149 per month") && pages[0].includes("$50 one-time cleaning deposit") && !pages[0].includes("Call for current rate"));
-
+});
 
 // SOP-12993: the tenant picks a free unit on the map, inside the sign-up flow only.
 test("picking map: free units are buttons, rented units are not", () => {
