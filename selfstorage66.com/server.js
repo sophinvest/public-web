@@ -14,6 +14,8 @@ const RATE = process.env.UNIT_RATE_10X20; // dollars/month, set only once Jean a
 const rateText = RATE ? `$${Number(RATE).toFixed(2)} per month` : "Call for current rate";
 const STRIPE_KEY = process.env.STRIPE_SECRET_KEY, STRIPE_WH = process.env.STRIPE_WEBHOOK_SECRET;
 const payEnabled = !!(STRIPE_KEY && STRIPE_WH);
+// What the home page may promise comes from the real switches, never from fixed wording (SOP-12991).
+const homeFlags = () => ({ signupOn: S.mode() !== "off", payEnabled });
 const BASE = process.env.PUBLIC_BASE_URL || "https://selfstorage66.com";
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const TENANTS = path.join(DATA_DIR, "tenants.json");
@@ -53,16 +55,16 @@ app.use(express.urlencoded({ extended: false, limit: "20kb" }));
 const cookie = (req, n) => (req.get("cookie") || "").split(/;\s*/).map((c) => c.split("=")).find(([k]) => k === n)?.[1];
 const who = (req) => L.readSession(cookie(req, "ss66"), SESSION_SECRET);
 
-app.get("/", (_q, res) => res.send(V.home({ rateText })));
+app.get("/", (_q, res) => res.send(V.home({ rateText, ...homeFlags() })));
 
 const hits = new Map();
 const limited = (ip, max = 10) => { const now = Date.now(), a = (hits.get(ip) || []).filter((t) => now - t < 3600e3); a.push(now); hits.set(ip, a); return a.length > max; };
 
 app.post("/book", async (req, res) => {
   if (limited(req.ip)) return res.status(429).send("Too many requests. Please call " + "505-375-3883.");
-  if (req.body.website) return res.send(V.home({ rateText, result: "ok" })); // honeypot
+  if (req.body.website) return res.send(V.home({ rateText, result: "ok", ...homeFlags() })); // honeypot
   const v = L.validateBooking(req.body);
-  if (!v.ok) return res.status(400).send(V.home({ rateText, errors: v.errors, values: req.body }));
+  if (!v.ok) return res.status(400).send(V.home({ rateText, errors: v.errors, values: req.body, ...homeFlags() }));
   const rec = { ...v.value, at: new Date().toISOString() };
   try {
     const tx = nodemailer.createTransport(process.env.SMTP_HOST
@@ -74,10 +76,10 @@ app.post("/book", async (req, res) => {
       text: `10x20 unit request from SelfStorage66.com\n\nName: ${rec.name}\nEmail: ${rec.email}\nPhone: ${rec.phone}\nMove-in: ${rec.moveIn || "-"}\nNotes: ${rec.notes || "-"}\nReceived: ${rec.at}`,
     });
     fs.appendFileSync(path.join(DATA_DIR, "booking-requests.jsonl"), JSON.stringify(rec) + "\n");
-    res.send(V.home({ rateText, result: "ok" }));
+    res.send(V.home({ rateText, result: "ok", ...homeFlags() }));
   } catch (e) {
     console.error("booking mail failed:", e.message);
-    res.status(502).send(V.home({ rateText, result: "fail", values: req.body }));
+    res.status(502).send(V.home({ rateText, result: "fail", values: req.body, ...homeFlags() }));
   }
 });
 

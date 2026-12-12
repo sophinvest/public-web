@@ -93,3 +93,12 @@ test("portal and sign pages never show a unit before signing", () => {
   const done = V.portalHome({ tenant: { email: "a@b.co", name: "A", unit: "S4", rentCents: 14900, balanceCents: 0, payments: [] }, payEnabled: false, flash: "" });
   assert.ok(/data-unit="S4"/.test(done)); assert.ok(/Move-in/.test(done));
 });
+
+// SOP-12991: home page wording follows the switches.
+test("home page only promises online renting and payment when they are switched on", () => {
+  const off = V.home({ rateText: "x" });
+  assert.ok(!/Rent online|Pay rent online/.test(off) && off.includes("Request a unit online") && off.includes("Log in to see your unit and balance") && off.includes('href="#request"'));
+  const live = V.home({ rateText: "x", signupOn: true, payEnabled: true });
+  assert.ok(live.includes("Rent online, any time.") && live.includes("Pay rent online") && live.includes('href="/rent"'));
+  assert.ok(V.home({ rateText: "x", signupOn: true }).includes("Rent online") && !V.home({ rateText: "x", signupOn: true }).includes("Pay rent online"));
+});
