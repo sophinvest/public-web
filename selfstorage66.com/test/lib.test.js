@@ -106,4 +106,27 @@ test("price and favicon are on every page (SOP-12994)", () => {
   const pages = [V.home({ rateText: "$149 per month" }), V.portalLogin({}), V.rentMessage({ title: "t", message: "m" })];
   for (const p of pages) assert.ok(p.includes('href="/favicon.ico"') && p.includes("apple-touch-icon") && p.includes("favicon.svg"));
   assert.ok(pages[0].includes("$149 per month") && pages[0].includes("$50 one-time cleaning deposit") && !pages[0].includes("Call for current rate"));
+
+
+// SOP-12993: the tenant picks a free unit on the map, inside the sign-up flow only.
+test("picking map: free units are buttons, rented units are not", () => {
+  const occupancy = {}; for (let n = 1; n <= 20; n++) occupancy[n] = n === 2 || n === 11 ? "free" : "rented";
+  const svg = siteMapSvg({ occupancy, pick: true });
+  assert.equal((svg.match(/class="pick"/g) || []).length, 2);
+  assert.ok(svg.includes('aria-label="Choose unit S2"') && !svg.includes('aria-label="Choose unit S3"'));
+  assert.ok(!siteMapSvg({ occupancy }).includes('class="pick"'), "no buttons unless pick is requested");
+});
+test("freeUnitMap keeps only well-formed free units, null when the list is unusable", () => {
+  const id = "3f2b6c1e-8d4a-4b7e-9c21-0a1b2c3d4e5f";
+  assert.deepEqual(S.freeUnitMap({ ok: true, json: { units: [{ id, label: "S2" }, { id: "bad", label: "S3" }, { id, label: "X" }] } }), { S2: id });
+  assert.equal(S.freeUnitMap({ ok: false, json: {} }), null); assert.equal(S.freeUnitMap(null), null);
+});
+test("pick page: free/rented shown only there; fallback offers automatic assignment", () => {
+  const id = "3f2b6c1e-8d4a-4b7e-9c21-0a1b2c3d4e5f";
+  const withMap = V.pickPage({ siteId: "x", free: { S2: id }, mode: "test" });
+  assert.ok(withMap.includes('class="pick"') && withMap.includes('name="unit"'));
+  const fallback = V.pickPage({ siteId: "x", free: null, mode: "live" });
+  assert.ok(!fallback.includes("data-unit") && fallback.includes("Choose a unit for me"));
+  assert.ok(!V.rentPage({ mode: "test", rateText: "x" }).includes("data-unit"), "the details page shows no map");
+  assert.ok(V.pickPage({ siteId: "x", free: { S2: id }, mode: "live", error: "That unit was just taken. Please pick another." }).includes("just taken"));
 });

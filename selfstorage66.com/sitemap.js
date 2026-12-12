@@ -1,5 +1,6 @@
 // Schematic site map of the Edgewood Center storage yard (SOP-12979). TENANT-PROTECTED AREA ONLY:
-// never include it on a public page, and never pass `occupancy` unless the viewer is logged-in staff.
+// never include it on a public page. `occupancy` (free/rented) is passed only by the sign-up picking screen
+// (SOP-12993), which a visitor reaches only after entering their details, never by the home page.
 //
 // Layout is a schematic, not a survey. Sources: appraisal aerial (1943 Old US 66, p.30 plat), appraisal subject photos,
 // inspection report photos (door numbers 10, 11, 13, 14, 20; "north row").
@@ -18,16 +19,18 @@ function unitNumber(v) {
   return n >= 1 && n <= 20 ? n : null;
 }
 
-// opts.highlight: one unit (tenant's own). opts.occupancy: { 5: "rented", 7: "free" } (staff only).
+// opts.highlight: one unit (tenant's own). opts.occupancy: { 5: "rented", 7: "free" } (sign-up picking screen only).
+// opts.pick: free units become buttons (class "pick") the picking screen's script can click.
 function siteMapSvg(opts = {}) {
-  const hi = unitNumber(opts.highlight), occ = opts.occupancy || null;
+  const hi = unitNumber(opts.highlight), occ = opts.occupancy || null, pick = !!(opts.pick && occ);
   const x0 = 170, yN = 96, yS = 226;
   const unit = (n, x, y, doorsDown) => {
     const state = occ ? occ[n] : null;
     const fill = n === hi ? "#1f8a84" : state === "rented" ? "#cfd8e0" : state === "free" ? "#e6f4f3" : "#dbe9f2";
-    const ink = n === hi ? "#fff" : "#12263f";
+    const ink = n === hi ? "#fff" : state === "rented" ? "#7d8b98" : "#12263f";
+    const clickable = pick && state === "free";
     const door = `<rect x="${x + 8}" y="${doorsDown ? y + H - 6 : y}" width="${CELL - 16}" height="6" rx="2" fill="${n === hi ? "#fff" : "#8aa2b4"}"/>`;
-    return `<g data-unit="S${n}"><rect x="${x}" y="${y}" width="${CELL}" height="${H}" rx="4" fill="${fill}" stroke="${n === hi ? "#12263f" : "#7d95a8"}" stroke-width="${n === hi ? 3 : 1.5}"/>${door}<text x="${x + CELL / 2}" y="${y + H / 2 + 5}" text-anchor="middle" font-family="Space Grotesk,Inter,sans-serif" font-weight="600" font-size="15" fill="${ink}">S${n}</text></g>`;
+    return `<g data-unit="S${n}"${clickable ? ` class="pick" role="button" tabindex="0" aria-label="Choose unit S${n}" style="cursor:pointer"` : ""}><rect x="${x}" y="${y}" width="${CELL}" height="${H}" rx="4" fill="${fill}" stroke="${n === hi ? "#12263f" : clickable ? "#1f8a84" : "#7d95a8"}" stroke-width="${n === hi ? 3 : clickable ? 2.5 : 1.5}"/>${door}<text x="${x + CELL / 2}" y="${y + H / 2 + 5}" text-anchor="middle" font-family="Space Grotesk,Inter,sans-serif" font-weight="600" font-size="15" fill="${ink}">S${n}</text></g>`;
   };
   const north = NORTH.map((n, i) => unit(n, x0 + i * CELL, yN, true)).join("");  // doors on the drive (south) side
   const south = SOUTH.map((n, i) => unit(n, x0 + i * CELL, yS, false)).join(""); // doors on the drive (north) side

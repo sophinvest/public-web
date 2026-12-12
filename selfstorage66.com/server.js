@@ -108,23 +108,60 @@ app.post("/rent", signupOn, async (req, res) => {
   const pay = S.paymentStep(m, payEnabled);
   if (!pay.ok) return res.status(503).send(V.rentMessage({ title: "Online rental is not open yet", message: pay.reason }));
   if (!admin.configured) return res.status(503).send(V.rentMessage({ title: "Online rental is not open yet", message: "Please call 505-375-3883 to rent a unit." }));
+  // Details are kept (password only as a hash) until the tenant picks a unit; no unit is held and no login exists yet (SOP-12993).
   const siteId = require("crypto").randomUUID();
+  const { password, ...details } = v.value;
+  saveSignups([...loadSignups().filter((x) => Date.now() - Date.parse(x.at) < 24 * 3600e3 || x.adminId), { id: siteId, stage: "pick", email: v.value.email, details,
+    passwordHash: L.hashPassword(password), payment: pay.payment, label: pay.label, at: new Date().toISOString() }]);
+  res.redirect(303, `/rent/pick/${siteId}`);
+});
+
+const pickable = (sg) => sg && sg.stage === "pick" && Date.now() - Date.parse(sg.at) < S.PICK_WINDOW_MS;
+const pickGone = (res) => res.status(410).send(V.rentMessage({ title: "This sign-up has timed out", message: "Please start again. Nothing was charged and no unit is held.", link: { href: "/rent", text: "Start again" } }));
+
+// Pick screen: the only place free/rented units are shown, reached only after the details were entered.
+app.get("/rent/pick/:id", signupOn, async (req, res) => {
+  const sg = findSignup(req.params.id);
+  if (!sg) return res.status(404).send(V.rentMessage({ title: "Not found", message: "We could not find that sign-up." }));
+  if (!pickable(sg)) return sg.adminId ? res.redirect(303, `/rent/sign/${sg.id}`) : pickGone(res);
+  const free = S.freeUnitMap(await admin.units().catch(() => null));
+  res.set("Cache-Control", "no-store").send(V.pickPage({ siteId: sg.id, free, mode: S.mode(), error: req.query.taken ? "That unit was just taken. Please pick another." : "" }));
+});
+
+app.post("/rent/pick/:id", signupOn, async (req, res) => {
+  const sg = findSignup(req.params.id);
+  if (!sg) return res.status(404).send(V.rentMessage({ title: "Not found", message: "We could not find that sign-up." }));
+  if (!pickable(sg)) return sg.adminId ? res.redirect(303, `/rent/sign/${sg.id}`) : pickGone(res);
+  if (limited("pick:" + req.ip, 40)) return res.status(429).send(V.rentMessage({ title: "Too many tries", message: "Please wait a little and try again, or call 505-375-3883." }));
+  const label = String(req.body.unit || "").trim().toUpperCase();
+  let unitId;
+  if (label) {
+    // The chosen unit must be free right now; the admin check inside its locked transaction is the final word.
+    const free = S.freeUnitMap(await admin.units().catch(() => null));
+    unitId = free && free[label];
+    if (free && !unitId) return res.redirect(303, `/rent/pick/${sg.id}?taken=1`);
+    // map list unavailable: fall through to automatic assignment
+  }
+  const tenants = loadTenants();
+  if (tenants.some((x) => x.email === sg.email)) return res.status(409).send(V.rentMessage({ title: "You already have a login", message: "That email already has a tenant login. Log in at the tenant portal.", link: { href: "/portal", text: "Tenant portal" } }));
+  const d = sg.details, m = S.mode();
   const r = await admin.begin({
-    name: v.value.name, email: v.value.email, phone: v.value.phone, address: v.value.address, itemsStored: v.value.itemsStored,
-    startDate: v.value.startDate, payment: pay.payment, test: m === "test", returnUrl: `${BASE}/rent/done/${siteId}`,
+    name: d.name, email: d.email, phone: d.phone, address: d.address, itemsStored: d.itemsStored,
+    startDate: d.startDate, payment: sg.payment, test: m === "test", returnUrl: `${BASE}/rent/done/${sg.id}`, ...(unitId ? { unitId } : {}),
   });
   if (!r.ok) {
+    if (r.json?.code === "unit_taken") return res.redirect(303, `/rent/pick/${sg.id}?taken=1`);
     console.error("sign-up begin failed:", r.status, JSON.stringify(r.json));
     const msg = r.json?.code === "no_unit_available" ? "We have no unit free right now. Please call 505-375-3883." : "We could not prepare your lease. Nothing was charged and no unit is held. Please try again or call 505-375-3883.";
     return res.status(r.status === 409 ? 409 : 502).send(V.rentMessage({ title: "We could not start your rental", message: msg }));
   }
   // The login exists now; the portal shows no unit until the signed lease comes back.
-  tenants.push({ email: v.value.email, name: v.value.name, phone: v.value.phone, unit: null, rentCents: null, balanceCents: 0,
-    passwordHash: L.hashPassword(v.value.password), payments: [], pendingSignupId: siteId });
+  tenants.push({ email: sg.email, name: d.name, phone: d.phone, unit: null, rentCents: null, balanceCents: 0,
+    passwordHash: sg.passwordHash, payments: [], pendingSignupId: sg.id });
   saveTenants(tenants);
-  saveSignups([...loadSignups(), { id: siteId, adminId: r.json.signupId, email: v.value.email, payment: pay.payment, label: pay.label, at: new Date().toISOString() }]);
-  setSession(req, res, v.value.email);
-  res.redirect(303, `/rent/sign/${siteId}`);
+  saveSignups(loadSignups().map((x) => (x.id === sg.id ? { id: sg.id, adminId: r.json.signupId, email: sg.email, payment: sg.payment, label: sg.label, at: new Date().toISOString() } : x)));
+  setSession(req, res, sg.email);
+  res.redirect(303, `/rent/sign/${sg.id}`);
 });
 
 const findSignup = (id) => (S.UUID.test(id) ? loadSignups().find((x) => x.id === id) : null);
@@ -132,6 +169,7 @@ const findSignup = (id) => (S.UUID.test(id) ? loadSignups().find((x) => x.id ===
 app.get("/rent/sign/:id", signupOn, async (req, res) => {
   const sg = findSignup(req.params.id);
   if (!sg) return res.status(404).send(V.rentMessage({ title: "Not found", message: "We could not find that sign-up." }));
+  if (!sg.adminId) return res.redirect(303, `/rent/pick/${sg.id}`);
   const st = await admin.status(sg.adminId);
   const s = st.json || {};
   if (s.state === "signed") return res.redirect(303, `/rent/done/${sg.id}`);
@@ -146,6 +184,7 @@ app.get("/rent/sign/:id", signupOn, async (req, res) => {
 app.get("/rent/done/:id", signupOn, async (req, res) => {
   const sg = findSignup(req.params.id);
   if (!sg) return res.status(404).send(V.rentMessage({ title: "Not found", message: "We could not find that sign-up." }));
+  if (!sg.adminId) return res.redirect(303, `/rent/pick/${sg.id}`);
   let s = {};
   for (let i = 0; i < 8; i++) {
     s = (await admin.status(sg.adminId)).json || {};

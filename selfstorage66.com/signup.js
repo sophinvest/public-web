@@ -1,6 +1,7 @@
 // Online self sign-up for Edgewood storage (SOP-12980), site side.
 // The site never touches the property records: it calls the admin sign-up routes with a shared secret.
-// The unit number comes back ONLY after the lease is signed, and is never stored or shown before then.
+// The tenant picks a free unit on the map AFTER entering their details (SOP-12993); free/rented is shown only on that
+// screen. The unit number of the signed lease comes back from admin and is stored only once the lease is signed.
 const L = require("./lib");
 
 // off  = the public "Rent online" path does not exist (the live setting until Jean turns payment on)
@@ -59,6 +60,7 @@ function adminClient(env = process.env, fetchImpl = fetch) {
   };
   return {
     begin: (b) => call("POST", "/api/storage-signup", b),
+    units: () => call("GET", "/api/storage-signup/units"),
     status: (id) => call("GET", `/api/storage-signup/${encodeURIComponent(id)}`),
     cancel: (id) => call("DELETE", `/api/storage-signup/${encodeURIComponent(id)}`),
     configured: !!secret,
@@ -66,4 +68,13 @@ function adminClient(env = process.env, fetchImpl = fetch) {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-module.exports = { mode, validateSignup, paymentStep, adminClient, UUID };
+// The free-unit answer as the picking map needs it: label S<n> -> admin unit id. null when the list cannot be used.
+function freeUnitMap(resp) {
+  if (!resp || !resp.ok || !Array.isArray(resp.json?.units)) return null;
+  const m = {};
+  for (const u of resp.json.units) if (u && /^S\d{1,2}$/.test(u.label) && UUID.test(u.id)) m[u.label] = u.id;
+  return m;
+}
+const PICK_WINDOW_MS = 2 * 3600e3; // details entered but no unit picked yet: the pick screen stays valid this long
+
+module.exports = { freeUnitMap, PICK_WINDOW_MS, mode, validateSignup, paymentStep, adminClient, UUID };
