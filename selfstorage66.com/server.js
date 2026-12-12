@@ -6,6 +6,7 @@ const path = require("path");
 const nodemailer = require("nodemailer");
 const L = require("./lib");
 const V = require("./views");
+const S = require("./signup");
 
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
 const SESSION_SECRET = process.env.SESSION_SECRET || require("crypto").randomBytes(32).toString("hex"); // random = sessions reset on restart
@@ -18,6 +19,11 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 const TENANTS = path.join(DATA_DIR, "tenants.json");
 const loadTenants = () => { try { return JSON.parse(fs.readFileSync(TENANTS, "utf8")); } catch { return []; } };
 const saveTenants = (t) => { fs.writeFileSync(TENANTS + ".tmp", JSON.stringify(t, null, 2)); fs.renameSync(TENANTS + ".tmp", TENANTS); };
+
+const SIGNUPS = path.join(DATA_DIR, "signups.json");
+const loadSignups = () => { try { return JSON.parse(fs.readFileSync(SIGNUPS, "utf8")); } catch { return []; } };
+const saveSignups = (s) => { fs.writeFileSync(SIGNUPS + ".tmp", JSON.stringify(s, null, 2)); fs.renameSync(SIGNUPS + ".tmp", SIGNUPS); };
+const admin = S.adminClient();
 
 const app = express();
 app.disable("x-powered-by");
@@ -73,6 +79,85 @@ app.post("/book", async (req, res) => {
     console.error("booking mail failed:", e.message);
     res.status(502).send(V.home({ rateText, result: "fail", values: req.body }));
   }
+});
+
+
+// ── Online self sign-up (SOP-12980) ─────────────────────────────────────────────
+// Off by default. The live site keeps the request form until Jean turns it on (SELF_SIGNUP_MODE=live, which also needs payment).
+const signupOn = (req, res, next) => (S.mode() === "off" ? res.status(404).send(V.page("Not found", `<div class="wrap"><h1>Page not found</h1><p><a href="/">Back to the home page</a></p></div>`)) : next());
+const setSession = (req, res, email) => res.set("Set-Cookie", `ss66=${L.makeSession(email, SESSION_SECRET)}; HttpOnly;${req.secure ? " Secure;" : ""} SameSite=Lax; Path=/; Max-Age=28800`);
+
+app.get("/rent", signupOn, (_q, res) => res.send(V.rentPage({ mode: S.mode(), rateText })));
+
+app.post("/rent", signupOn, async (req, res) => {
+  const m = S.mode();
+  if (limited("rent:" + req.ip, 12)) return res.status(429).send(V.rentMessage({ title: "Too many tries", message: "Please wait a little and try again, or call 505-375-3883." }));
+  if (req.body.website) return res.redirect(303, "/rent");
+  const v = S.validateSignup(req.body);
+  if (!v.ok) return res.status(400).send(V.rentPage({ mode: m, errors: v.errors, values: req.body, rateText }));
+  const tenants = loadTenants();
+  if (tenants.some((x) => x.email === v.value.email)) {
+    return res.status(409).send(V.rentPage({ mode: m, errors: { email: "That email already has a tenant login. Log in at the tenant portal." }, values: req.body, rateText }));
+  }
+  const pay = S.paymentStep(m, payEnabled);
+  if (!pay.ok) return res.status(503).send(V.rentMessage({ title: "Online rental is not open yet", message: pay.reason }));
+  if (!admin.configured) return res.status(503).send(V.rentMessage({ title: "Online rental is not open yet", message: "Please call 505-375-3883 to rent a unit." }));
+  const siteId = require("crypto").randomUUID();
+  const r = await admin.begin({
+    name: v.value.name, email: v.value.email, phone: v.value.phone, address: v.value.address, itemsStored: v.value.itemsStored,
+    startDate: v.value.startDate, payment: pay.payment, test: m === "test", returnUrl: `${BASE}/rent/done/${siteId}`,
+  });
+  if (!r.ok) {
+    console.error("sign-up begin failed:", r.status, JSON.stringify(r.json));
+    const msg = r.json?.code === "no_unit_available" ? "We have no unit free right now. Please call 505-375-3883." : "We could not prepare your lease. Nothing was charged and no unit is held. Please try again or call 505-375-3883.";
+    return res.status(r.status === 409 ? 409 : 502).send(V.rentMessage({ title: "We could not start your rental", message: msg }));
+  }
+  // The login exists now; the portal shows no unit until the signed lease comes back.
+  tenants.push({ email: v.value.email, name: v.value.name, phone: v.value.phone, unit: null, rentCents: null, balanceCents: 0,
+    passwordHash: L.hashPassword(v.value.password), payments: [], pendingSignupId: siteId });
+  saveTenants(tenants);
+  saveSignups([...loadSignups(), { id: siteId, adminId: r.json.signupId, email: v.value.email, payment: pay.payment, label: pay.label, at: new Date().toISOString() }]);
+  setSession(req, res, v.value.email);
+  res.redirect(303, `/rent/sign/${siteId}`);
+});
+
+const findSignup = (id) => (S.UUID.test(id) ? loadSignups().find((x) => x.id === id) : null);
+
+app.get("/rent/sign/:id", signupOn, async (req, res) => {
+  const sg = findSignup(req.params.id);
+  if (!sg) return res.status(404).send(V.rentMessage({ title: "Not found", message: "We could not find that sign-up." }));
+  const st = await admin.status(sg.adminId);
+  const s = st.json || {};
+  if (s.state === "signed") return res.redirect(303, `/rent/done/${sg.id}`);
+  if (s.state === "awaiting_signature" && s.embedUrl) return res.send(V.signPage({ siteId: sg.id, embedUrl: s.embedUrl, signingUrl: s.signingUrl, holdUntil: new Date(s.holdUntil).toLocaleString("en-US", { timeZone: "America/Denver", dateStyle: "medium", timeStyle: "short" }) + " Mountain time", mode: S.mode() }));
+  if (s.state === "expired" || s.state === "declined" || s.state === "not_found") {
+    return res.send(V.rentMessage({ title: "Your hold has ended", message: "The unit was released because the lease was not signed in time. Nothing was charged. You can start again.", link: { href: "/rent", text: "Start again" } }));
+  }
+  res.status(502).send(V.rentMessage({ title: "One moment", message: "We could not check your lease just now. Please refresh in a few seconds." }));
+});
+
+// The signing screen sends the tenant here when they finish. The lease may take a few seconds to come back complete.
+app.get("/rent/done/:id", signupOn, async (req, res) => {
+  const sg = findSignup(req.params.id);
+  if (!sg) return res.status(404).send(V.rentMessage({ title: "Not found", message: "We could not find that sign-up." }));
+  let s = {};
+  for (let i = 0; i < 8; i++) {
+    s = (await admin.status(sg.adminId)).json || {};
+    if (s.state === "signed" || s.state === "expired" || s.state === "declined") break;
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  if (s.state !== "signed") {
+    if (s.state === "awaiting_signature") return res.redirect(303, `/rent/sign/${sg.id}`);
+    return res.send(V.rentMessage({ title: "We have not received your signed lease", message: "If you finished signing, wait a minute and refresh this page. Otherwise your hold may have ended.", link: { href: `/rent/done/${sg.id}`, text: "Refresh" } }));
+  }
+  const tenants = loadTenants(), t = tenants.find((x) => x.email === sg.email);
+  if (t && !t.unit) {
+    t.unit = s.unit; t.rentCents = Math.round((s.monthlyRent ?? 0) * 100); t.balanceCents = 0; delete t.pendingSignupId;
+    t.payments = [...(t.payments || []), { ref: "signup-" + sg.id, date: new Date().toISOString().slice(0, 10), amountCents: Math.round((s.firstPayment ?? 0) * 100), status: sg.label || "Paid" }];
+    saveTenants(tenants);
+  }
+  if (t) setSession(req, res, t.email);
+  res.redirect(303, "/portal");
 });
 
 app.get("/portal", (req, res) => {

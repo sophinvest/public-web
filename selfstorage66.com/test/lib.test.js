@@ -51,3 +51,45 @@ test("portal shows the map for a tenant with a unit, not for one without", () =>
   assert.ok(withUnit.includes('data-unit="S3"'));
   assert.ok(!V.portalHome({ tenant: { email: "a@b.co" }, payEnabled: false }).includes("data-unit"));
 });
+
+// SOP-12980: online self sign-up (site side).
+const S = require("../signup");
+test("sign-up is off unless the mode is test or live", () => {
+  assert.equal(S.mode({}), "off"); assert.equal(S.mode({ SELF_SIGNUP_MODE: "bogus" }), "off");
+  assert.equal(S.mode({ SELF_SIGNUP_MODE: "test" }), "test"); assert.equal(S.mode({ SELF_SIGNUP_MODE: "live" }), "live");
+});
+test("payment step: skipped and marked in test mode, refused in live mode until payment exists, absent when off", () => {
+  assert.deepEqual(S.paymentStep("test", false), { ok: true, payment: "skipped_test", label: "Payment skipped (test)" });
+  assert.equal(S.paymentStep("live", false).ok, false);
+  assert.equal(S.paymentStep("live", true).ok, false, "live with a processor is still a placeholder");
+  assert.equal(S.paymentStep("off", false).ok, false);
+});
+test("sign-up validation", () => {
+  const good = { name: "Ann Lee", email: "A@B.co", phone: "505 555 1212", street: "1 Main St", city: "Edgewood", state: "nm", zip: "87015", items: "Furniture", password: "longenough", password2: "longenough" };
+  const r = S.validateSignup(good);
+  assert.ok(r.ok); assert.equal(r.value.email, "a@b.co"); assert.equal(r.value.address, "1 Main St, Edgewood, NM 87015");
+  assert.ok(!S.validateSignup({ ...good, password2: "different1" }).ok);
+  assert.ok(!S.validateSignup({ ...good, password: "short", password2: "short" }).ok);
+  assert.ok(!S.validateSignup({ ...good, zip: "1" }).ok);
+  assert.ok(!S.validateSignup({ ...good, state: "New Mexico" }).ok);
+});
+test("admin client sends the secret header and never calls without one", async () => {
+  const seen = [];
+  const f = async (url, init) => { seen.push({ url, init }); return { ok: true, status: 200, json: async () => ({ state: "signed" }) }; };
+  const c = S.adminClient({ ADMIN_BASE_URL: "https://admin.example/", STORAGE_SIGNUP_SECRET: "s3cret" }, f);
+  await c.status("abc");
+  assert.equal(seen[0].url, "https://admin.example/api/storage-signup/abc");
+  assert.equal(seen[0].init.headers["x-storage-signup-secret"], "s3cret");
+  const none = S.adminClient({}, f); const r = await none.begin({});
+  assert.equal(r.status, 503); assert.equal(seen.length, 1);
+});
+
+// The unit number must never be on a page before the lease is signed.
+test("portal and sign pages never show a unit before signing", () => {
+  const pend = V.portalHome({ tenant: { email: "a@b.co", name: "A", unit: null, pendingSignupId: "11111111-1111-4111-8111-111111111111", balanceCents: 0, payments: [] }, payEnabled: false, flash: "" });
+  assert.ok(/Continue signing/.test(pend)); assert.ok(!/data-unit/.test(pend)); assert.ok(!/Move-in/.test(pend));
+  const sign = V.signPage({ siteId: "x", embedUrl: "https://sign.example/embed/sign/t", signingUrl: "https://sign.example/sign/t", holdUntil: "soon", mode: "test" });
+  assert.ok(!/\bS\d{1,2}\b/.test(sign.replace(/S1-S20/g, "")));
+  const done = V.portalHome({ tenant: { email: "a@b.co", name: "A", unit: "S4", rentCents: 14900, balanceCents: 0, payments: [] }, payEnabled: false, flash: "" });
+  assert.ok(/data-unit="S4"/.test(done)); assert.ok(/Move-in/.test(done));
+});
