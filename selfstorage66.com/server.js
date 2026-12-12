@@ -10,8 +10,10 @@ const S = require("./signup");
 
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
 const SESSION_SECRET = process.env.SESSION_SECRET || require("crypto").randomBytes(32).toString("hex"); // random = sessions reset on restart
-const RATE = process.env.UNIT_RATE_10X20; // dollars/month, set only once Jean approves a rate
-const rateText = RATE ? `$${Number(RATE).toFixed(2)} per month` : "Call for current rate";
+// One shared price (Jean, SOP-12994): $149/month + $50 one-time cleaning deposit, 6-month first term then month to month.
+// The public site cannot read the admin setting STORAGE_SIGNUP_RENT, so this is the single constant; UNIT_RATE_10X20 may override it.
+const RATE = Number(process.env.UNIT_RATE_10X20 || process.env.STORAGE_SIGNUP_RENT) || 149;
+const rateText = `$${RATE} per month`;
 const STRIPE_KEY = process.env.STRIPE_SECRET_KEY, STRIPE_WH = process.env.STRIPE_WEBHOOK_SECRET;
 const payEnabled = !!(STRIPE_KEY && STRIPE_WH);
 // What the home page may promise comes from the real switches, never from fixed wording (SOP-12991).
@@ -31,6 +33,8 @@ const app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", true);
 app.get("/healthz", (_q, r) => r.send("ok"));
+const ICONS = { "/favicon.ico": "favicon.ico", "/favicon.svg": "favicon.svg", "/favicon-32.png": "favicon-32.png", "/apple-touch-icon.png": "apple-touch-icon.png" };
+for (const [route, file] of Object.entries(ICONS)) app.get(route, (_q, res) => res.sendFile(path.join(__dirname, "assets", file), { maxAge: "7d" }));
 app.use("/assets", express.static(path.join(__dirname, "assets"), { maxAge: "7d", index: false }));
 
 // Stripe webhook needs the raw body, so it is registered before the form parser.
