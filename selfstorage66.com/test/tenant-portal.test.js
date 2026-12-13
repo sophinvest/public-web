@@ -56,9 +56,12 @@ test('trusted hosts, CSRF, admin bridge, host-bound sessions and canonical multi
     const page = await h.request('/portal');
     assert.match(page.text, /Sophinvest/); assert.doesNotMatch(page.text, /Edgewood/);
     assert.equal(page.headers['cache-control'], 'no-store, max-age=0');
+    assert.equal(page.headers['referrer-policy'], 'same-origin', 'native same-origin forms must retain their Origin');
+    assert.equal((await h.request('/portal/handoff')).headers['referrer-policy'], 'no-referrer');
     const base = { method: 'POST', cookie: cookies(page), body: { csrf: csrf(page), email: 'a@example.com', password: 'correct-password' } };
     assert.equal((await h.request('/portal/login', { ...base, origin: 'https://evil.example' })).status, 403);
     assert.equal((await h.request('/portal/login', { ...base, origin: '' })).status, 403);
+    assert.equal((await h.request('/portal/login', { ...base, origin: 'null' })).status, 403);
     assert.equal((await h.request('/portal/login', { ...base, body: { ...base.body, csrf: 'forged' } })).status, 403);
     assert.equal(calls.length, 0);
     const signed = await h.request('/portal/login', base);
