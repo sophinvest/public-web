@@ -14,7 +14,7 @@ const asset = (f) => fs.readFileSync(path.join(__dirname, "illustrations", f), "
 const FRONT_SVG = asset("front.svg.frag"), ROW_SVG = asset("row.svg.frag");
 
 const page = (title, body, active = "") => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
-<link rel="preload" href="/assets/Inter-400.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/assets/site.css"><link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png"></head><body>
+<link rel="preload" href="/assets/Inter-400.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/assets/site.css?v=${esc(release.sha)}"><link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png"></head><body>
 <header class="nav"><a class="brand" href="/"><i>66</i>SelfStorage66</a><nav><a${active === "home" ? ' class="on"' : ""} href="/">Rent a unit</a><a${active === "portal" ? ' class="on"' : ""} href="/portal">Tenant portal</a><a class="call" href="${TEL}">${PHONE}</a></nav></header>
 ${body}
 <footer><div class="wrap"><span>Edgewood Center · ${esc(ADDRESS)}</span><a href="${TEL}">${PHONE}</a></div>${buildFooter()}</footer></body></html>`;

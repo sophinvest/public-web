@@ -80,7 +80,7 @@ test('set-password validates length, invalid/used/expired links, preserves error
   const h = harness(async body => { assert.equal(body.action, 'set_password'); calls++; return result; });
   try {
     const page = await h.request('/set-password?token=TOPSECRET_LINK_TOKEN');
-    assert.doesNotMatch(page.text, /TOPSECRET_LINK_TOKEN/); assert.equal(page.headers['referrer-policy'], 'no-referrer');
+    assert.doesNotMatch(page.text, /TOPSECRET_LINK_TOKEN/); assert.match(page.text, /tenant-password\.js\?v=/); assert.match(page.text, /site\.css\?v=/); assert.equal(page.headers['referrer-policy'], 'no-referrer');
     assert.match(page.headers['content-security-policy'], /frame-ancestors 'none'/);
     const opts = { method: 'POST', cookie: cookies(page), headers: { accept: 'application/json' }, body: { csrf: csrf(page), token: 'expired_or_used_token', password: 'long-password-123', password2: 'long-password-123' } };
     const bad = await h.request('/set-password', opts); assert.equal(bad.status, 400); assert.match(bad.text, /invalid or expired/); assert.doesNotMatch(bad.text, /internal/);

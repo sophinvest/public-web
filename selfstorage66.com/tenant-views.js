@@ -19,7 +19,7 @@ ${error ? `<div role="alert" class="banner warn">${esc(error)}</div>` : ''}${inf
 <button class="btn" type="submit">Log in</button></form></div><p class="note">Use the email address on your lease. To set or reset your password, ask our office for a password link.</p></div></div>`, profile);
 }
 function password({ profile, csrf, error }) {
-  return page('Set your password', `<script src="/assets/tenant-password.js"></script><div class="wrap"><div class="login"><h1>Set your password</h1>
+  return page('Set your password', `<script src="/assets/tenant-password.js?v=${esc(release.sha)}"></script><div class="wrap"><div class="login"><h1>Set your password</h1>
 <p class="sub">Choose a password with 12–256 characters.</p>${error ? `<div role="alert" class="banner warn">${esc(error)}</div>` : ''}
 <noscript><p>This password form needs JavaScript to protect your link. Please enable it and reopen the original link.</p></noscript><p id="save-error" role="alert" class="banner warn" hidden></p><p id="link-error" class="banner warn" hidden>This link is missing or invalid. Please ask our office for a new link.</p>
 <div class="formwrap"><form id="password-form" method="post" action="/set-password" class="form">${csrfInput(csrf)}<input type="hidden" name="token" id="password-token">
