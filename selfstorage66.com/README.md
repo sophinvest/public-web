@@ -68,6 +68,30 @@ route invokes this and `/portal/legacy-inventory` server-side, keeping the share
 secret off agent runtimes. Legacy inventory returns explicit `source` state;
 missing/unreadable JSON is never silently counted as an empty tenant file.
 
+## The Hub, Winslow (SOP-13066)
+
+Set HUB_PORTAL_ORIGIN to the same clean HTTPS origin on this application and admin.
+It is the single named hostname setting; no URL is copied into templates, links or
+browser code. Initial temporary origin: https://thehub-winslow.51-81-243-93.sslip.io.
+The trusted Hub host serves a Clean Light office landing page; /portal and
+/set-password reuse the shared router and host-bound cookies. Storage signup,
+payment and legacy accounts remain inaccessible on Hub. Keep HTTPS for __Host cookies.
+
+The fixed admin bridge action hub_availability returns only assigned active leaf
+units (local UUID, label, square feet, market rent, status). Root and the live
+/hub/availability read use no-store; unavailable data is an explicit error, never
+hard-coded rates or a false no-vacancy claim. List and SVG use one response.
+Inquiries re-read availability, validate selected unit and existing form fields,
+then reuse booking-mail.js to BOOKING_TO (default Jean) without a hold or payment.
+Production proof is read-only; test mail through an injected fixture only.
+Contacts live once in hub-config.js. Until approved public staff contacts exist,
+use the existing inquiry contact pattern; no Edgewood or personal phone numbers.
+
+Imagery: assets/img/winslow-downtown.jpg is Drdev75's “Winslow Arizona Historic
+Downtown”, CC BY-SA 4.0, resized from Wikimedia Commons. Credit, source and license
+are visible on the page. It depicts downtown, not The Hub. The inline accessible
+SVG is a schematic redrawn from the owner's stored floor plan; original prices,
+status labels and tenant names are omitted. No Street View or window-sign mock-up.
 ## Home portal routing (SOP-13077)
 
 The shared portal uses the admin broker's derived lease destinations. A single destination redirects after
@@ -80,4 +104,6 @@ SelfStorage66 through an issued-nonce map. Unknown nonce, restart, another worke
 wrong host reject the transfer. No credential migration or new per-portal account is performed.
 
 Every portal page uses `Referrer-Policy: origin`: native forms and same-origin fetches retain their true Origin for strict CSRF checks, while referrers contain no path or query (including reset tokens). Token scripts erase link credentials before subsequent requests.
-Native form redirects are permitted by Content Security Policy only to the two canonical portal origins, using the same allowlist as handoff destination validation.
+Native form redirects are permitted by Content Security Policy only to the configured canonical portal origins, using the same allowlist as handoff destination validation.
+
+Hub uses the same canonical-destination, chooser, CSRF form-action and one-use handoff implementation. Its trusted destination is derived from HUB_PORTAL_ORIGIN, never a second hostname list.
