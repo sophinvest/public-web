@@ -106,6 +106,7 @@ test('legacy storage credentials remain storage-only; webhook and payment bounda
     const denied = await h.request('/portal/login', { ...opts, host: general, cookie: cookies(generalPage), body: { ...opts.body, csrf: csrf(generalPage) } }); assert.equal(denied.status, 401);
     assert.equal((await h.request('/portal/stripe-webhook', { host: storage, method: 'POST' })).text, 'webhook boundary');
     assert.equal((await h.request('/portal/pay', { host: storage, method: 'POST' })).status, 403);
+    assert.equal((await h.request('/PORTAL/PAY/', { host: storage, method: 'POST' })).status, 403);
     assert.equal((await h.request('/portal/legacy-inventory', { host: storage })).status, 404);
     const inventory = await h.request('/portal/legacy-inventory', { host: storage, headers: { 'x-storage-signup-secret': 'test-bridge' } });
     assert.deepEqual(JSON.parse(inventory.text), { count: 1, scryptCredentials: 1, pendingSignups: 0, withUnits: 1 });

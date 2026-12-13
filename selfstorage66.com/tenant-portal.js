@@ -169,7 +169,12 @@ function install(app, { env = process.env, secret, loadTenants, who, setLegacySe
     res.json({ count: tenants.length, scryptCredentials: tenants.filter(t => /^scrypt\$/.test(t.passwordHash || '')).length,
       pendingSignups: tenants.filter(t => t.pendingSignupId).length, withUnits: tenants.filter(t => t.unit).length });
   });
-  app.use((req, res, next) => (req.path === '/set-password' || req.path === '/portal' || (req.path.startsWith('/portal/') && req.path !== '/portal/stripe-webhook')) ? router(req, res, next) : next());
+  app.use((req, res, next) => {
+    // Express routes ignore case and accept a trailing slash. Apply the security
+    // boundary to the same path variants so /PORTAL/PAY cannot bypass CSRF.
+    const route = req.path.toLowerCase().replace(/\/+$/, '');
+    return (route === '/set-password' || route === '/portal' || (route.startsWith('/portal/') && route !== '/portal/stripe-webhook')) ? router(req, res, next) : next();
+  });
   app.get('/', (req, res, next) => req.portalProfile.storage ? next() : res.redirect(302, '/portal'));
 }
 module.exports = { install, profileFor, bridgeClient, rateLimiter, pack, unpack };
