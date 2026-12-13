@@ -79,5 +79,5 @@ Legacy storage credentials remain in the existing store, work from generic sign-
 SelfStorage66 through an issued-nonce map. Unknown nonce, restart, another worker, changed password and
 wrong host reject the transfer. No credential migration or new per-portal account is performed.
 
-Native portal forms use `Referrer-Policy: same-origin` so browsers retain the Origin required by the strict CSRF check. Password and handoff landing pages keep `no-referrer`; their scripts submit with fetch and erase link credentials before subsequent requests.
+Every portal page uses `Referrer-Policy: origin`: native forms and same-origin fetches retain their true Origin for strict CSRF checks, while referrers contain no path or query (including reset tokens). Token scripts erase link credentials before subsequent requests.
 Native form redirects are permitted by Content Security Policy only to the two canonical portal origins, using the same allowlist as handoff destination validation.
