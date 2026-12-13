@@ -92,3 +92,18 @@ Downtown”, CC BY-SA 4.0, resized from Wikimedia Commons. Credit, source and li
 are visible on the page. It depicts downtown, not The Hub. The inline accessible
 SVG is a schematic redrawn from the owner's stored floor plan; original prices,
 status labels and tenant names are omitted. No Street View or window-sign mock-up.
+## Home portal routing (SOP-13077)
+
+The shared portal uses the admin broker's derived lease destinations. A single destination redirects after
+login; mixed holdings show each portal and its units. The destination redeems a 90-second single-use
+credential from the URL fragment, erases it before posting, and installs its own host-only cookie. Unknown
+hosts and noncanonical handoff destinations fail closed. `/portal?view=account` shows only the current
+portal's leases; the chooser remains available from the account page. Email links are selected in admin.
+Legacy storage credentials remain in the existing store, work from generic sign-in, and transfer only to
+SelfStorage66 through an issued-nonce map. Unknown nonce, restart, another worker, changed password and
+wrong host reject the transfer. No credential migration or new per-portal account is performed.
+
+Native portal forms use `Referrer-Policy: same-origin` so browsers retain the Origin required by the strict CSRF check. Password and handoff landing pages keep `no-referrer`; their scripts submit with fetch and erase link credentials before subsequent requests.
+Native form redirects are permitted by Content Security Policy only to the configured canonical portal origins, using the same allowlist as handoff destination validation.
+
+Hub uses the same canonical-destination, chooser, CSRF form-action and one-use handoff implementation. Its trusted destination is derived from HUB_PORTAL_ORIGIN, never a second hostname list.

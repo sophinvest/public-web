@@ -8,12 +8,12 @@ const C=require('../hub-config');
 const host='thehub-winslow.51-81-243-93.sslip.io';
 const units=[{id:'586d4514-fed4-41a4-a70f-3f91c88d2bd5',label:'Hub 2',squareFeet:400,marketRent:'800.00',status:'available',tenant_name:'PRIVATE'},
  {id:'other',label:'Hub 3',squareFeet:134,marketRent:'300.00',status:'occupied'}];
-function harness() {
+function harness(portalCall=async()=>({status:401,json:{}})) {
  const app=express();let inventory=units,mail=[],reads=0;
  P.install(app,{env:{NODE_ENV:'production',HUB_PORTAL_ORIGIN:'https://'+host},secret:'local-session-secret',loadTenants:()=>[],who:()=>null,setLegacySession:()=>{},payEnabled:false,
   sendInquiry:async m=>mail.push(m),callAdmin:async body=>{
    if(body.action==='hub_availability'){reads++;return inventory===null?{status:503,json:{}}:{status:200,json:{units:inventory}};}
-   return {status:401,json:{}};
+   return portalCall(body);
   }});
  app.get('/',(_q,r)=>r.send('storage home'));
  const server=app.listen(0,'127.0.0.1');const ready=new Promise(r=>server.once('listening',r));
@@ -54,5 +54,29 @@ test('inquiry uses same-host CSRF and rechecks available unit without creating a
   assert.equal((await h.request('/hub/inquiry',body,headers)).status,400);assert.equal(h.mail.length,0);
   h.setInventory(units);const sent=await h.request('/hub/inquiry',body,headers);assert.equal(sent.status,200);assert.match(sent.text,/No office is held/);assert.equal(h.mail.length,1);assert.match(h.mail[0].text,/Hub 2/);assert.doesNotMatch(h.mail[0].text,/PRIVATE/);assert.equal(h.mail[0].replyTo,'fixture@example.test');
   const invalid=await h.request('/hub/inquiry',{...body,unit:'cross-property-unit'},headers);assert.equal(invalid.status,400);assert.equal(h.mail.length,1);
+ }finally{await h.close();}
+});
+
+test('Hub participates in shared one-use login transfer and three-portal chooser',async()=>{
+ const token='T'.repeat(43)+'.'+'S'.repeat(43);let portals=[{host,name:'The Hub',units:[{leaseId:'hub-lease',propertyAddress:'Desmond',unitLabel:'Hub 2'}]}];
+ const h=harness(async b=>{
+  if(b.action==='login')return {status:200,json:{ok:true,session:'local-fixture-session',portals}};
+  if(b.action==='handoff'){assert.equal(b.host,host);return {status:200,json:{ok:true,token,host}};}
+  if(b.action==='redeem_handoff')return {status:200,json:{ok:true,session:'redeemed-local'}};
+  return {status:200,json:{ok:true,leases:[],portals}};
+ });
+ try{
+  const general='tenant.sophinvest.com',page=await h.request('/portal',null,{host:general});
+  const signed=await h.request('/portal/login',{csrf:csrf(page),email:'local@example.test',password:'local-fixture-password'},{host:general,origin:'https://'+general,cookie:cookies(page)});
+  assert.equal(signed.status,303);assert.equal(new URL(signed.headers.location).host,host);
+  assert.match(signed.headers['content-security-policy'],new RegExp('form-action[^;]*https://'+host.replaceAll('.','\\.')));
+  const target=await h.request('/portal/handoff');assert.equal(target.status,200);
+  const accepted=await h.request('/portal/handoff',{csrf:csrf(target),token},{cookie:cookies(target)});assert.equal(accepted.status,200);
+  const local=await h.request('/portal');const own=await h.request('/portal/login',{csrf:csrf(local),email:'local@example.test',password:'local-fixture-password'},{cookie:cookies(local)});
+  assert.equal(own.headers.location,'/portal');
+  const jar=cookies(local)+'; '+cookies(own);
+  assert.equal((await h.request('/portal?view=account',null,{cookie:jar})).status,200);
+  portals=[...portals,{host:general,name:'General',units:[{leaseId:'general',propertyAddress:'General property',unitLabel:'1'}]},{host:'selfstorage66.com',name:'Storage',units:[{leaseId:'storage',propertyAddress:'Storage property',unitLabel:'2'}]}];
+  const chooser=await h.request('/portal',null,{cookie:jar});assert.equal(chooser.status,200);assert.match(chooser.text,/Choose your portal/);assert.match(chooser.text,/General property/);assert.match(chooser.text,/Storage property/);
  }finally{await h.close();}
 });
