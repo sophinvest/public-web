@@ -57,6 +57,7 @@ test('trusted hosts, CSRF, admin bridge, host-bound sessions and canonical multi
     assert.match(page.text, /Sophinvest/); assert.doesNotMatch(page.text, /Edgewood/);
     assert.equal(page.headers['cache-control'], 'no-store, max-age=0');
     assert.equal(page.headers['referrer-policy'], 'same-origin', 'native same-origin forms must retain their Origin');
+    assert.equal(page.headers['content-security-policy'].match(/form-action ([^;]+)/)[1], "'self' https://selfstorage66.com https://tenant.sophinvest.com", 'native form redirects may reach only canonical portals');
     assert.equal((await h.request('/portal/handoff')).headers['referrer-policy'], 'no-referrer');
     const base = { method: 'POST', cookie: cookies(page), body: { csrf: csrf(page), email: 'a@example.com', password: 'correct-password' } };
     assert.equal((await h.request('/portal/login', { ...base, origin: 'https://evil.example' })).status, 403);

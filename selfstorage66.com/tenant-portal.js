@@ -24,7 +24,8 @@ function profileFor(req, env = process.env) {
   return null;
 }
 const canonicalHost = profile => profile.storage ? 'selfstorage66.com' : 'tenant.sophinvest.com';
-const trustedDestination = host => host === 'selfstorage66.com' || host === 'tenant.sophinvest.com';
+const HANDOFF_ORIGINS = ['https://selfstorage66.com', 'https://tenant.sophinvest.com'];
+const trustedDestination = host => HANDOFF_ORIGINS.includes('https://' + host);
 const validHandoff = token => typeof token === 'string' && token.length <= 1024 && /^(?:[\w-]{43}|[\w-]+\.[\w-]{43})$/.test(token);
 function portalList(value) {
   if (!Array.isArray(value) || !value.length || value.length > 2) return null;
@@ -121,7 +122,7 @@ function install(app, { env = process.env, secret, loadTenants, getLegacyInvento
     // and suppress referrers entirely so reset links never reach asset request logs.
     const referrerPolicy = ['/set-password', '/portal/handoff'].includes(req.path) ? 'no-referrer' : 'same-origin';
     res.set({ 'Cache-Control': 'no-store, max-age=0', 'Referrer-Policy': referrerPolicy, 'X-Content-Type-Options': 'nosniff',
-      'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" });
+      'Content-Security-Policy': `default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; form-action 'self' ${HANDOFF_ORIGINS.join(' ')}; frame-ancestors 'none'; base-uri 'none'` });
     let csrf = cookie(req, CSRF);
     if (!unpack(csrf, req.portalProfile.host, secret)) {
       csrf = pack(crypto.randomBytes(24).toString('hex'), req.portalProfile.host, secret);
