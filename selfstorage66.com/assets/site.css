@@ -70,3 +70,6 @@ td,th{overflow-wrap:anywhere;white-space:normal}
 @media(max-width:780px){.nav nav a.on{display:block}}
 
 .rent-step{display:block}
+
+/* Shared portal chooser wraps real property/unit text on desktop and phone. */
+.portal-choice{min-width:0;overflow-wrap:anywhere}.portal-choice li{margin:8px 0}.portal-choice .btn{max-width:100%;white-space:normal}

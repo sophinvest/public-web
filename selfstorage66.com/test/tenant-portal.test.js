@@ -12,7 +12,13 @@ function harness(callAdmin, env = { NODE_ENV: 'production', STORAGE_SIGNUP_SECRE
   const tenants = [{ email: 'legacy@example.com', name: 'Legacy', unit: 'S3', passwordHash: L.hashPassword('legacy-password') }];
   P.install(app, { env, secret: 'local-session-secret', loadTenants: () => tenants,
     who: req => L.readSession((req.headers.cookie || '').match(/ss66=([^;]+)/)?.[1], 'legacy'),
-    setLegacySession: (_req, res, email) => res.append('Set-Cookie', 'ss66=' + L.makeSession(email, 'legacy') + '; HttpOnly; Secure; Path=/'), payEnabled: false, callAdmin });
+    setLegacySession: (_req, res, email) => res.append('Set-Cookie', 'ss66=' + L.makeSession(email, 'legacy') + '; HttpOnly; Secure; Path=/'), payEnabled: false, callAdmin: async body => {
+      const r = await callAdmin(body);
+      if (r.status === 200 && r.json.ok && ['login','overview'].includes(body.action) && !Object.hasOwn(r.json,'portals')) {
+        r.json.portals = [{host: general,name:'Sophinvest',units: rows.map(row=>({leaseId:row.id,unitLabel:row.unitLabel,propertyAddress:row.propertyAddress}))}];
+      }
+      return r;
+    } });
   app.get('/', (_req, res) => res.send('storage home'));
   app.post('/portal/pay', (_req, res) => res.send('payment gate'));
   app.post('/portal/stripe-webhook', (_req, res) => res.send('webhook boundary'));
@@ -95,7 +101,7 @@ test('set-password validates length, invalid/used/expired links, preserves error
     assert.equal((await h.request('/set-password', { ...opts, body: { ...opts.body, password: 'x'.repeat(10000) } })).status, 413);
   } finally { await h.close(); }
 });
-test('legacy storage credentials remain storage-only; webhook and payment boundaries remain', async () => {
+test('legacy storage credentials transfer to storage only; webhook and payment boundaries remain', async () => {
   const h = harness(async () => ({ status: 401, json: {} }));
   try {
     const page = await h.request('/portal', { host: storage });
@@ -103,7 +109,13 @@ test('legacy storage credentials remain storage-only; webhook and payment bounda
     const signed = await h.request('/portal/login', opts); assert.equal(signed.status, 303);
     const account = await h.request('/portal', { host: storage, cookie: cookies(signed) }); assert.match(account.text, /S3/); assert.match(account.text, /Bring your own lock/);
     const generalPage = await h.request('/portal');
-    const denied = await h.request('/portal/login', { ...opts, host: general, cookie: cookies(generalPage), body: { ...opts.body, csrf: csrf(generalPage) } }); assert.equal(denied.status, 401);
+    const denied = await h.request('/portal/login', { ...opts, host: general, cookie: cookies(generalPage), body: { ...opts.body, csrf: csrf(generalPage) } }); assert.equal(denied.status, 303);
+    const transferUrl=new URL(denied.headers.location);assert.equal(transferUrl.hostname,storage);assert.equal(transferUrl.search,'');
+    const handoffPage=await h.request('/portal/handoff',{host:storage});
+    const consume={host:storage,method:'POST',cookie:cookies(handoffPage),body:{csrf:csrf(handoffPage),token:new URLSearchParams(transferUrl.hash.slice(1)).get('token')}};
+    const redeemed=await h.request('/portal/handoff',consume);assert.equal(redeemed.status,200);
+    const legacyAccount=await h.request('/portal',{host:storage,cookie:cookies(redeemed)});assert.match(legacyAccount.text,/S3/);
+    assert.equal((await h.request('/portal/handoff',consume)).status,401);
     assert.equal((await h.request('/portal/stripe-webhook', { host: storage, method: 'POST' })).text, 'webhook boundary');
     assert.equal((await h.request('/portal/pay', { host: storage, method: 'POST' })).status, 403);
     assert.equal((await h.request('/PORTAL/PAY/', { host: storage, method: 'POST' })).status, 403);
@@ -205,4 +217,65 @@ test('legacy inventory distinguishes missing/unreadable data from a real empty f
     fs.writeFileSync(file, '{}'); assert.deepEqual(P.readLegacyInventory(file), { source: 'invalid' });
     fs.writeFileSync(file, 'broken'); assert.deepEqual(P.readLegacyInventory(file), { source: 'unreadable' });
   } finally { fs.rmSync(dir, { recursive: true }); }
+});
+
+for (const [from,to] of [[general,storage],[storage,general]]) test('login transfers once from '+from+' to '+to+' without passwords or sessions in URL',async()=>{
+  const token='T'.repeat(43)+'.'+'S'.repeat(43),session='fresh-admin-session';let consumed=false;
+  const portals=[{host:to,name:'Portal',units:[{leaseId:'a',propertyAddress:'One property',unitLabel:'A'}]}];
+  const h=harness(async body=>{
+    if(body.action==='login')return {status:200,json:{ok:true,session:'source-session',portals}};
+    if(body.action==='handoff'){assert.equal(body.host,to);assert.equal(body.session,'source-session');return {status:200,json:{ok:true,token,host:to}};}
+    if(body.action==='redeem_handoff'){
+      assert.equal(body.host,to);assert.equal(body.token,token);
+      if(consumed)return {status:401,json:{}};consumed=true;return {status:200,json:{ok:true,session}};
+    }
+    assert.equal(body.session,session);return {status:200,json:{ok:true,leases:rows,portals}};
+  });
+  try{
+    const page=await h.request('/portal',{host:from});
+    const login=await h.request('/portal/login',{host:from,method:'POST',cookie:cookies(page),body:{csrf:csrf(page),email:'tenant@example.test',password:'long-test-password'}});
+    assert.equal(login.status,303);const url=new URL(login.headers.location);assert.equal(url.hostname,to);assert.equal(url.pathname,'/portal/handoff');
+    assert.equal(url.search,'');assert.doesNotMatch(url.href,/source-session|long-test-password|tenant@example/);
+    const target=await h.request('/portal/handoff',{host:to});assert.match(target.text,/Signing you in/);assert.doesNotMatch(target.text,new RegExp(token));
+    const opts={host:to,method:'POST',cookie:cookies(target),body:{csrf:csrf(target),token}};
+    assert.equal((await h.request('/portal/handoff',{...opts,origin:'https://evil.test'})).status,403);
+    const accepted=await h.request('/portal/handoff',opts);assert.equal(accepted.status,200);assert.equal(JSON.parse(accepted.text).location,'/portal?view=account');
+    assert.match(accepted.headers['set-cookie'][0],/Secure; HttpOnly; SameSite=Strict/);assert.doesNotMatch(accepted.headers['set-cookie'].join(''),/Domain=/);
+    const account=await h.request('/portal?view=account',{host:to,cookie:cookies(accepted)});assert.match(account.text,/One property/);assert.doesNotMatch(account.text,/Another property/);
+    assert.equal((await h.request('/portal/handoff',opts)).status,401);
+  }finally{await h.close();}
+});
+test('mixed holdings show both portals and units; selection is authenticated, host-checked, and filters the account',async()=>{
+  const portals=[{host:general,name:'Sophinvest',units:[{leaseId:'a',propertyAddress:'One property',unitLabel:'A'}]},
+    {host:storage,name:'SelfStorage66',units:[{leaseId:'b',propertyAddress:'Another property',unitLabel:'B'}]}];
+  let transfers=0;
+  const h=harness(async body=>{
+    if(body.action==='login')return {status:200,json:{ok:true,session:'mixed',portals}};
+    if(body.action==='handoff'){transfers++;return {status:200,json:{ok:true,host:storage,token:'M'.repeat(43)+'.'+'N'.repeat(43)}};}
+    return {status:200,json:{ok:true,leases:rows,portals}};
+  });
+  try{
+    const page=await h.request('/portal');
+    const signed=await h.request('/portal/login',{method:'POST',cookie:cookies(page),body:{csrf:csrf(page),email:'mixed@example.test',password:'long-test-password'}});
+    assert.equal(signed.headers.location,'/portal');
+    const jar=cookies(page)+'; '+cookies(signed);
+    const chooser=await h.request('/portal',{cookie:jar});assert.match(chooser.text,/Choose your portal/);assert.match(chooser.text,/One property/);assert.match(chooser.text,/Another property/);
+    const opts={method:'POST',cookie:jar,body:{csrf:csrf(chooser),host:'evil.test'}};
+    assert.equal((await h.request('/portal/select',opts)).status,401);assert.equal(transfers,0);
+    const own=await h.request('/portal/select',{...opts,body:{...opts.body,host:general}});assert.equal(own.headers.location,'/portal?view=account');
+    const account=await h.request('/portal?view=account',{cookie:jar});assert.match(account.text,/One property/);assert.doesNotMatch(account.text,/Another property/);assert.match(account.text,/Choose another portal/);
+    const other=await h.request('/portal/select',{...opts,body:{...opts.body,host:storage}});assert.equal(new URL(other.headers.location).hostname,storage);assert.equal(transfers,1);
+  }finally{await h.close();}
+});
+test('untrusted portal metadata never becomes an open redirect',async()=>{
+  const h=harness(async()=>({status:200,json:{ok:true,session:'private',portals:[{host:'evil.test',units:[{leaseId:'a'}]}]}}));
+  try{
+    const page=await h.request('/portal');
+    const r=await h.request('/portal/login',{method:'POST',cookie:cookies(page),body:{csrf:csrf(page),email:'tenant@example.test',password:'long-test-password'}});
+    assert.equal(r.status,503);assert.equal(r.headers.location,undefined);
+  }finally{await h.close();}
+});
+test('transfer script erases the fragment before any request and never persists credentials',()=>{
+ const source=fs.readFileSync(require.resolve('../assets/tenant-handoff'),'utf8');
+ assert.ok(source.indexOf('history.replaceState')<source.indexOf('fetch('));assert.doesNotMatch(source,/localStorage|sessionStorage|console\./);
 });
