@@ -117,7 +117,10 @@ function install(app, { env = process.env, secret, loadTenants, getLegacyInvento
   app.get(['/version', '/api/version'], (_req, res) => res.set('Cache-Control', 'no-store').json(PV.release));
   const router = express.Router();
   router.use((req, res, next) => {
-    res.set({ 'Cache-Control': 'no-store, max-age=0', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
+    // Native forms need a same-origin Origin header. Token landing pages use fetch
+    // and suppress referrers entirely so reset links never reach asset request logs.
+    const referrerPolicy = ['/set-password', '/portal/handoff'].includes(req.path) ? 'no-referrer' : 'same-origin';
+    res.set({ 'Cache-Control': 'no-store, max-age=0', 'Referrer-Policy': referrerPolicy, 'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" });
     let csrf = cookie(req, CSRF);
     if (!unpack(csrf, req.portalProfile.host, secret)) {

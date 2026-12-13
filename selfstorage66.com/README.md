@@ -78,3 +78,5 @@ portal's leases; the chooser remains available from the account page. Email link
 Legacy storage credentials remain in the existing store, work from generic sign-in, and transfer only to
 SelfStorage66 through an issued-nonce map. Unknown nonce, restart, another worker, changed password and
 wrong host reject the transfer. No credential migration or new per-portal account is performed.
+
+Native portal forms use `Referrer-Policy: same-origin` so browsers retain the Origin required by the strict CSRF check. Password and handoff landing pages keep `no-referrer`; their scripts submit with fetch and erase link credentials before subsequent requests.
