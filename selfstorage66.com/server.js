@@ -35,7 +35,7 @@ app.set("trust proxy", 1);
 const cookie = (req, n) => (req.get("cookie") || "").split(/;\s*/).map((c) => c.split("=")).find(([k]) => k === n)?.[1];
 const who = (req) => L.readSession(cookie(req, "ss66"), SESSION_SECRET);
 const setSession = (req, res, email) => res.append("Set-Cookie", `ss66=${L.makeSession(email, SESSION_SECRET)}; HttpOnly;${req.secure ? " Secure;" : ""} SameSite=Lax; Path=/; Max-Age=28800`);
-require("./tenant-portal").install(app, { secret: SESSION_SECRET, loadTenants, who, setLegacySession: setSession, payEnabled });
+require("./tenant-portal").install(app, { secret: SESSION_SECRET, loadTenants, getLegacyInventory: () => require("./tenant-portal").readLegacyInventory(TENANTS), who, setLegacySession: setSession, payEnabled });
 
 app.get("/healthz", (_q, r) => r.send("ok"));
 const ICONS = { "/favicon.ico": "favicon.ico", "/favicon.svg": "favicon.svg", "/favicon-32.png": "favicon-32.png", "/apple-touch-icon.png": "apple-touch-icon.png" };

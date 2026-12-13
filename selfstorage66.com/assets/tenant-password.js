@@ -4,7 +4,7 @@
   history.replaceState(null, '', '/set-password');
   addEventListener('DOMContentLoaded', () => {
     const form = document.getElementById('password-form');
-    if (/^[A-Za-z0-9_-]{16,512}$/.test(token)) document.getElementById('password-token').value = token;
+    if (validTenantToken(token)) document.getElementById('password-token').value = token;
     else { form.parentElement.hidden = true; document.getElementById('link-error').hidden = false; }
     form.addEventListener('submit', async event => {
       event.preventDefault();

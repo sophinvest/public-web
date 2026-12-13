@@ -51,3 +51,19 @@ provider fixtures; storage signup tests terminate at a mocked admin boundary.
 Never emit fabricated records or send real tenant mail for validation.
 All ledger tables use the shared fixed-width/wrapping styles (SOP-13037), with
 horizontal scrolling at 390px and full text retained.
+
+## Password links and bridge diagnostics (SOP-13065)
+
+`assets/tenant-token.js` owns the public token contract for both browser and POST:
+exactly 43 base64url characters, a dot and the 64 lowercase hex email digest
+issued by admin. Admin alone enforces token expiry, email binding and single use.
+The validator script loads before the password script on both host skins.
+
+`GET /portal/bridge-diagnostics` requires the existing bridge header. It calls
+the actual fixed admin destination with an unsupported action: a JSON HTTP 400
+proves the request passed authentication without reading or changing any record.
+Only status and allowlisted network failure codes are returned. Public login
+errors remain generic. The admin-secret-only `/api/admin/diagnostics/tenant-portal`
+route invokes this and `/portal/legacy-inventory` server-side, keeping the shared
+secret off agent runtimes. Legacy inventory returns explicit `source` state;
+missing/unreadable JSON is never silently counted as an empty tenant file.
