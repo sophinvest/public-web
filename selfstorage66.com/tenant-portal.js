@@ -17,6 +17,8 @@ const profiles = {
 };
 function profileFor(req, env = process.env) {
   const host = String(req.headers.host || '').toLowerCase();
+  const hubOrigin = require('./hub-config').origin(env);
+  if (hubOrigin && host === new URL(hubOrigin).host) return { storage:false,hub:true,name:'The Hub',host,origin:hubOrigin };
   if (profiles[host]) return { ...profiles[host], host, origin: 'https://' + host };
   if (env.NODE_ENV !== 'production' && /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host)) {
     return { storage: true, name: 'SelfStorage66', host, origin: 'http://' + host };
@@ -86,14 +88,14 @@ function readLegacyInventory(file) {
     return { source: 'ok', ...inventoryCounts(tenants) };
   } catch (error) { return { source: error.code === 'ENOENT' ? 'missing' : 'unreadable' }; }
 }
-function install(app, { env = process.env, secret, loadTenants, getLegacyInventory = () => inventoryCounts(loadTenants()), who, setLegacySession, payEnabled, callAdmin = bridgeClient(env) }) {
+function install(app, { env = process.env, secret, loadTenants, getLegacyInventory = () => inventoryCounts(loadTenants()), who, setLegacySession, payEnabled, sendInquiry = async () => { throw new Error('mail unavailable'); }, callAdmin = bridgeClient(env) }) {
   const limited = rateLimiter();
   app.use((req, res, next) => {
     const profile = profileFor(req, env);
     if (!profile) return res.status(421).send('Unknown host');
     req.portalProfile = profile;
     // General portal never exposes storage sign-up, booking or payment flows.
-    if (!profile.storage && !['/', '/portal', '/portal/login', '/portal/logout', '/set-password', '/healthz', '/version', '/api/version', '/portal/legacy-inventory', '/portal/bridge-diagnostics'].includes(req.path) && !req.path.startsWith('/assets/') && !req.path.startsWith('/favicon')) return res.status(404).end();
+    if (!profile.storage && !['/', '/portal', '/portal/login', '/portal/logout', '/set-password', '/healthz', '/version', '/api/version', '/portal/legacy-inventory', '/portal/bridge-diagnostics'].includes(req.path) && !req.path.startsWith('/assets/') && !req.path.startsWith('/favicon') && !(profile.hub && ['/hub/inquiry','/hub/availability'].includes(req.path))) return res.status(404).end();
     next();
   });
   app.get(['/version', '/api/version'], (_req, res) => res.set('Cache-Control', 'no-store').json(PV.release));
@@ -117,6 +119,7 @@ function install(app, { env = process.env, secret, loadTenants, getLegacyInvento
     if (limited(req.ip, 30)) return res.status(429).send('Too many attempts. Try again later.');
     next();
   });
+  require('./hub').install(router, { callAdmin, sendInquiry, limited });
   const login = (req, res, opts = {}) => res.send(PV.login({ profile: req.portalProfile, csrf: req.portalCsrf, ...opts }));
   const setSession = (req, res, session) => res.append('Set-Cookie', cookieValue(SESSION, pack(session, req.portalProfile.host, secret)));
   router.get('/portal', async (req, res) => {
@@ -197,8 +200,8 @@ function install(app, { env = process.env, secret, loadTenants, getLegacyInvento
     // Express routes ignore case and accept a trailing slash. Apply the security
     // boundary to the same path variants so /PORTAL/PAY cannot bypass CSRF.
     const route = req.path.toLowerCase().replace(/\/+$/, '');
-    return (route === '/set-password' || route === '/portal' || (route.startsWith('/portal/') && route !== '/portal/stripe-webhook')) ? router(req, res, next) : next();
+    return ((req.portalProfile.hub && (route === '' || route === '/hub/inquiry' || route === '/hub/availability')) || route === '/set-password' || route === '/portal' || (route.startsWith('/portal/') && route !== '/portal/stripe-webhook')) ? router(req, res, next) : next();
   });
-  app.get('/', (req, res, next) => req.portalProfile.storage ? next() : res.redirect(302, '/portal'));
+  app.get('/', (req, res, next) => (req.portalProfile.storage || req.portalProfile.hub) ? next() : res.redirect(302, '/portal'));
 }
 module.exports = { install, profileFor, bridgeClient, rateLimiter, pack, unpack, readLegacyInventory };

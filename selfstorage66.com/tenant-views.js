@@ -5,6 +5,7 @@ let release = { build: 'local', sha: 'local' };
 try { release = require('./release.json'); } catch {}
 const csrfInput = csrf => `<input type="hidden" name="csrf" value="${esc(csrf)}">`;
 function page(title, body, profile) {
+  if (profile.hub) return require('./hub-views').page(title, body);
   let html = V.page(title + ' · ' + profile.name, body, 'portal');
   if (!profile.storage) html = html.replace(/<header[\s\S]*?<\/header>/, '<header class="nav"><a class="brand" href="/portal">Sophinvest</a><nav><a class="on" href="/portal">Tenant portal</a></nav></header>')
     .replace(/<footer>[\s\S]*?<\/footer>/, '<footer><div class="wrap"><span>Sophinvest · Tenant portal</span></div></footer>');

@@ -67,3 +67,28 @@ errors remain generic. The admin-secret-only `/api/admin/diagnostics/tenant-port
 route invokes this and `/portal/legacy-inventory` server-side, keeping the shared
 secret off agent runtimes. Legacy inventory returns explicit `source` state;
 missing/unreadable JSON is never silently counted as an empty tenant file.
+
+## The Hub, Winslow (SOP-13066)
+
+Set HUB_PORTAL_ORIGIN to the same clean HTTPS origin on this application and admin.
+It is the single named hostname setting; no URL is copied into templates, links or
+browser code. Initial temporary origin: https://thehub-winslow.51-81-243-93.sslip.io.
+The trusted Hub host serves a Clean Light office landing page; /portal and
+/set-password reuse the shared router and host-bound cookies. Storage signup,
+payment and legacy accounts remain inaccessible on Hub. Keep HTTPS for __Host cookies.
+
+The fixed admin bridge action hub_availability returns only assigned active leaf
+units (local UUID, label, square feet, market rent, status). Root and the live
+/hub/availability read use no-store; unavailable data is an explicit error, never
+hard-coded rates or a false no-vacancy claim. List and SVG use one response.
+Inquiries re-read availability, validate selected unit and existing form fields,
+then reuse booking-mail.js to BOOKING_TO (default Jean) without a hold or payment.
+Production proof is read-only; test mail through an injected fixture only.
+Contacts live once in hub-config.js. Until approved public staff contacts exist,
+use the existing inquiry contact pattern; no Edgewood or personal phone numbers.
+
+Imagery: assets/img/winslow-downtown.jpg is Drdev75's “Winslow Arizona Historic
+Downtown”, CC BY-SA 4.0, resized from Wikimedia Commons. Credit, source and license
+are visible on the page. It depicts downtown, not The Hub. The inline accessible
+SVG is a schematic redrawn from the owner's stored floor plan; original prices,
+status labels and tenant names are omitted. No Street View or window-sign mock-up.

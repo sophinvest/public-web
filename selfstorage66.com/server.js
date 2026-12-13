@@ -3,7 +3,7 @@
 const express = require("express");
 const fs = require("fs");
 const path = require("path");
-const nodemailer = require("nodemailer");
+const { sendInquiry } = require("./booking-mail");
 const L = require("./lib");
 const V = require("./views");
 const S = require("./signup");
@@ -35,7 +35,7 @@ app.set("trust proxy", 1);
 const cookie = (req, n) => (req.get("cookie") || "").split(/;\s*/).map((c) => c.split("=")).find(([k]) => k === n)?.[1];
 const who = (req) => L.readSession(cookie(req, "ss66"), SESSION_SECRET);
 const setSession = (req, res, email) => res.append("Set-Cookie", `ss66=${L.makeSession(email, SESSION_SECRET)}; HttpOnly;${req.secure ? " Secure;" : ""} SameSite=Lax; Path=/; Max-Age=28800`);
-require("./tenant-portal").install(app, { secret: SESSION_SECRET, loadTenants, getLegacyInventory: () => require("./tenant-portal").readLegacyInventory(TENANTS), who, setLegacySession: setSession, payEnabled });
+require("./tenant-portal").install(app, { secret: SESSION_SECRET, loadTenants, getLegacyInventory: () => require("./tenant-portal").readLegacyInventory(TENANTS), who, setLegacySession: setSession, payEnabled, sendInquiry });
 
 app.get("/healthz", (_q, r) => r.send("ok"));
 const ICONS = { "/favicon.ico": "favicon.ico", "/favicon.svg": "favicon.svg", "/favicon-32.png": "favicon-32.png", "/apple-touch-icon.png": "apple-touch-icon.png" };
@@ -73,12 +73,8 @@ app.post("/book", async (req, res) => {
   if (!v.ok) return res.status(400).send(V.home({ rateText, errors: v.errors, values: req.body, ...homeFlags() }));
   const rec = { ...v.value, at: new Date().toISOString() };
   try {
-    const tx = nodemailer.createTransport(process.env.SMTP_HOST
-      ? { host: process.env.SMTP_HOST, port: Number(process.env.SMTP_PORT || 25), secure: process.env.SMTP_SECURE === "true", auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS } : undefined }
-      : { host: "aspmx.l.google.com", port: 25, secure: false, tls: { rejectUnauthorized: false } });
-    await tx.sendMail({
-      from: process.env.MAIL_FROM || "SelfStorage66 <mail@sophinvest.com>", to: process.env.BOOKING_TO || "jean@sophinvest.com", replyTo: rec.email,
-      subject: `Storage unit request: ${rec.name}`,
+    await sendInquiry({
+      subject: `Storage unit request: ${rec.name}`, replyTo: rec.email,
       text: `10x20 unit request from SelfStorage66.com\n\nName: ${rec.name}\nEmail: ${rec.email}\nPhone: ${rec.phone}\nMove-in: ${rec.moveIn || "-"}\nNotes: ${rec.notes || "-"}\nReceived: ${rec.at}`,
     });
     fs.appendFileSync(path.join(DATA_DIR, "booking-requests.jsonl"), JSON.stringify(rec) + "\n");
