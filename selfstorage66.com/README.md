@@ -67,3 +67,14 @@ errors remain generic. The admin-secret-only `/api/admin/diagnostics/tenant-port
 route invokes this and `/portal/legacy-inventory` server-side, keeping the shared
 secret off agent runtimes. Legacy inventory returns explicit `source` state;
 missing/unreadable JSON is never silently counted as an empty tenant file.
+
+## Home portal routing (SOP-13077)
+
+The shared portal uses the admin broker's derived lease destinations. A single destination redirects after
+login; mixed holdings show each portal and its units. The destination redeems a 90-second single-use
+credential from the URL fragment, erases it before posting, and installs its own host-only cookie. Unknown
+hosts and noncanonical handoff destinations fail closed. `/portal?view=account` shows only the current
+portal's leases; the chooser remains available from the account page. Email links are selected in admin.
+Legacy storage credentials remain in the existing store, work from generic sign-in, and transfer only to
+SelfStorage66 through an issued-nonce map. Unknown nonce, restart, another worker, changed password and
+wrong host reject the transfer. No credential migration or new per-portal account is performed.
