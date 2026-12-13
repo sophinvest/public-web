@@ -82,7 +82,7 @@ test('set-password validates length, invalid/used/expired links, preserves error
     const page = await h.request('/set-password?token=TOPSECRET_LINK_TOKEN');
     assert.doesNotMatch(page.text, /TOPSECRET_LINK_TOKEN/); assert.match(page.text, /tenant-password\.js\?v=/); assert.match(page.text, /site\.css\?v=/); assert.equal(page.headers['referrer-policy'], 'no-referrer');
     assert.match(page.headers['content-security-policy'], /frame-ancestors 'none'/);
-    const opts = { method: 'POST', cookie: cookies(page), headers: { accept: 'application/json' }, body: { csrf: csrf(page), token: 'expired_or_used_token', password: 'long-password-123', password2: 'long-password-123' } };
+    const opts = { method: 'POST', cookie: cookies(page), headers: { accept: 'application/json' }, body: { csrf: csrf(page), token: 'A'.repeat(43) + '.' + 'a'.repeat(64), password: 'long-password-123', password2: 'long-password-123' } };
     const bad = await h.request('/set-password', opts); assert.equal(bad.status, 400); assert.match(bad.text, /invalid or expired/); assert.doesNotMatch(bad.text, /internal/);
     for (const pw of ['short', 'x'.repeat(257)]) {
       assert.equal((await h.request('/set-password', { ...opts, body: { ...opts.body, password: pw, password2: pw } })).status, 400);
@@ -91,7 +91,7 @@ test('set-password validates length, invalid/used/expired links, preserves error
     result = { status: 200, json: { ok: true } };
     const good = await h.request('/set-password', opts); assert.equal(good.status, 200); assert.equal(JSON.parse(good.text).location, '/portal?password=updated');
     assert.match(good.headers['set-cookie'].join(''), /__Host-tenant=;.*Max-Age=0/);
-    assert.doesNotMatch(good.text, /long-password|expired_or_used_token/);
+    assert.doesNotMatch(good.text, /long-password|A{43}/);
     assert.equal((await h.request('/set-password', { ...opts, body: { ...opts.body, password: 'x'.repeat(10000) } })).status, 413);
   } finally { await h.close(); }
 });
@@ -139,4 +139,70 @@ test('rate limits writes; expired sessions and revoked admin sessions fail close
     assert.equal(P.unpack(P.pack('expired', general, 's', -1), general, 's'), null);
     assert.equal(P.unpack(signed + 'x', general, 'local-session-secret'), null);
   } finally { await h.close(); }
+});
+
+for (const host of [storage, general]) test('actual admin invitation format reaches the boundary once on ' + host, async () => {
+  const crypto = require('node:crypto');
+  const token = crypto.randomBytes(32).toString('base64url') + '.' + crypto.createHash('sha256').update('tenant@example.test').digest('hex');
+  let used = false, calls = 0;
+  const h = harness(async body => {
+    calls++; assert.equal(body.token, token);
+    if (used) return { status: 400, json: { error: 'private expired/used reason' } };
+    used = true; return { status: 200, json: { ok: true } };
+  });
+  try {
+    const page = await h.request('/set-password', { host });
+    assert.ok(page.text.indexOf('tenant-token.js?v=') < page.text.indexOf('tenant-password.js?v='));
+    const opts = { host, method: 'POST', cookie: cookies(page), headers: { accept: 'application/json' }, body: { csrf: csrf(page), token, password: 'long-password-123', password2: 'long-password-123' } };
+    for (const bad of ['', 'A'.repeat(108), token + 'x', token.replace('.', '..'), token.replace('.', '/'), token.toUpperCase(), token + '\n', 'x'.repeat(513)]) {
+      const r = await h.request('/set-password', { ...opts, body: { ...opts.body, token: bad } });
+      assert.equal(r.status, 400); assert.doesNotMatch(r.text, /private/);
+    }
+    assert.equal(calls, 0);
+    assert.equal((await h.request('/set-password', opts)).status, 200);
+    const replay = await h.request('/set-password', opts); assert.equal(replay.status, 400); assert.match(replay.text, /invalid or expired/); assert.doesNotMatch(replay.text, /private/);
+    assert.equal(calls, 2); // One-use is enforced by admin, never cached or bypassed by the public app.
+  } finally { await h.close(); }
+});
+test('browser uses the same validator and keeps dotted links only in page memory', () => {
+  const vm = require('node:vm'), valid = require('../assets/tenant-token');
+  const token = 'Z'.repeat(43) + '.' + 'b'.repeat(64);
+  for (const value of [token, '', token + 'x', token + '\n', token.replace('.', ''), null]) {
+    const browser = {}; vm.runInNewContext(fs.readFileSync(require.resolve('../assets/tenant-token'), 'utf8'), browser);
+    assert.equal(browser.validTenantToken(value), valid(value));
+  }
+  for (const value of [token, 'invalid']) {
+    const form = { parentElement: { hidden: false }, addEventListener() {} };
+    const elements = { 'password-form': form, 'password-token': {}, 'link-error': { hidden: true }, password2: { addEventListener() {} } };
+    let listener, erased = false;
+    vm.runInNewContext(fs.readFileSync(require.resolve('../assets/tenant-password'), 'utf8'), {
+      validTenantToken: valid, URLSearchParams, location: { search: '?token=' + value },
+      history: { replaceState: (_a, _b, path) => { assert.equal(path, '/set-password'); erased = true; } },
+      addEventListener: (_event, fn) => { listener = fn; }, document: { getElementById: id => elements[id] },
+    });
+    assert.equal(erased, true); listener();
+    assert.equal(form.parentElement.hidden, !valid(value));
+    assert.equal(elements['password-token'].value, valid(value) ? value : undefined);
+  }
+});
+test('authenticated bridge probe discloses only status and transport classifications', async () => {
+  const h = harness(async body => { assert.deepEqual(body, { action: 'bridge_probe' }); return { status: 400, json: { password: 'must-not-disclose' }, diagnostic: { outcome: 'response', upstreamStatus: 400 } }; });
+  try {
+    assert.equal((await h.request('/portal/bridge-diagnostics')).status, 404);
+    const r = await h.request('/portal/bridge-diagnostics', { headers: { 'x-storage-signup-secret': 'test-bridge' } });
+    assert.equal(r.status, 200); assert.deepEqual(JSON.parse(r.text), { configured: true, status: 400, outcome: 'response', upstreamStatus: 400 });
+    assert.doesNotMatch(r.text, /must-not-disclose|password/);
+  } finally { await h.close(); }
+  const result = await P.bridgeClient({ STORAGE_SIGNUP_SECRET: 'local' }, async () => { throw Object.assign(new Error('secret'), { cause: { code: 'ENOTFOUND' } }); })({ action: 'bridge_probe' });
+  assert.deepEqual(result.diagnostic, { outcome: 'transport_error', code: 'ENOTFOUND' });
+});
+test('legacy inventory distinguishes missing/unreadable data from a real empty file', () => {
+  const os = require('node:os'), path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tenant-inventory-')), file = path.join(dir, 'tenants.json');
+  try {
+    assert.deepEqual(P.readLegacyInventory(file), { source: 'missing' });
+    fs.writeFileSync(file, '[]'); assert.deepEqual(P.readLegacyInventory(file), { source: 'ok', count: 0, scryptCredentials: 0, pendingSignups: 0, withUnits: 0 });
+    fs.writeFileSync(file, '{}'); assert.deepEqual(P.readLegacyInventory(file), { source: 'invalid' });
+    fs.writeFileSync(file, 'broken'); assert.deepEqual(P.readLegacyInventory(file), { source: 'unreadable' });
+  } finally { fs.rmSync(dir, { recursive: true }); }
 });

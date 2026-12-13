@@ -5,6 +5,7 @@ const express = require('express');
 const L = require('./lib');
 const V = require('./views');
 const PV = require('./tenant-views');
+const validTenantToken = require('./assets/tenant-token');
 const HOURS8 = 8 * 3600e3;
 const SESSION = '__Host-tenant';
 const CSRF = '__Host-tenant-csrf';
@@ -39,7 +40,7 @@ const cookieValue = (name, value, age = 28800) => `${name}=${value}; Secure; Htt
 function bridgeClient(env = process.env, fetchImpl = fetch) {
   // Fixed destination: neither a browser nor an environment URL can send the bridge secret elsewhere.
   return async body => {
-    if (!env.STORAGE_SIGNUP_SECRET) return { status: 503, json: {} };
+    if (!env.STORAGE_SIGNUP_SECRET) return { status: 503, json: {}, diagnostic: { outcome: 'unconfigured' } };
     try {
       const r = await fetchImpl('https://admin.sophinvest.com/api/tenant-portal', {
         method: 'POST', redirect: 'error', cache: 'no-store',
@@ -53,8 +54,13 @@ function bridgeClient(env = process.env, fetchImpl = fetch) {
         if (bytes > 2 * 1024 * 1024) throw new Error('size');
         text += decoder.decode(part, { stream: true });
       }
-      return { status: r.status, json: JSON.parse(text + decoder.decode()) };
-    } catch { return { status: 503, json: {} }; }
+      return { status: r.status, json: JSON.parse(text + decoder.decode()), diagnostic: { outcome: 'response', upstreamStatus: r.status } };
+    } catch (error) {
+      // Allowlisted transport classifications only. Never return messages, URLs or provider bodies.
+      const code = error?.cause?.code || error?.code;
+      const allowed = ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ENETUNREACH', 'ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'CERT_HAS_EXPIRED', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'DEPTH_ZERO_SELF_SIGNED_CERT'];
+      return { status: 503, json: {}, diagnostic: { outcome: error?.name === 'TimeoutError' ? 'timeout' : 'transport_error', code: allowed.includes(code) ? code : 'OTHER' } };
+    }
   };
 }
 function rateLimiter() {
@@ -69,14 +75,25 @@ function rateLimiter() {
     return ++hits.get(key).n > max;
   };
 }
-function install(app, { env = process.env, secret, loadTenants, who, setLegacySession, payEnabled, callAdmin = bridgeClient(env) }) {
+function inventoryCounts(tenants) {
+  return { count: tenants.length, scryptCredentials: tenants.filter(t => /^scrypt\$/.test(t.passwordHash || '')).length,
+    pendingSignups: tenants.filter(t => t.pendingSignupId).length, withUnits: tenants.filter(t => t.unit).length };
+}
+function readLegacyInventory(file) {
+  try {
+    const tenants = JSON.parse(require('node:fs').readFileSync(file, 'utf8'));
+    if (!Array.isArray(tenants) || tenants.some(t => !t || typeof t !== 'object' || Array.isArray(t))) return { source: 'invalid' };
+    return { source: 'ok', ...inventoryCounts(tenants) };
+  } catch (error) { return { source: error.code === 'ENOENT' ? 'missing' : 'unreadable' }; }
+}
+function install(app, { env = process.env, secret, loadTenants, getLegacyInventory = () => inventoryCounts(loadTenants()), who, setLegacySession, payEnabled, callAdmin = bridgeClient(env) }) {
   const limited = rateLimiter();
   app.use((req, res, next) => {
     const profile = profileFor(req, env);
     if (!profile) return res.status(421).send('Unknown host');
     req.portalProfile = profile;
     // General portal never exposes storage sign-up, booking or payment flows.
-    if (!profile.storage && !['/', '/portal', '/portal/login', '/portal/logout', '/set-password', '/healthz', '/version', '/api/version', '/portal/legacy-inventory'].includes(req.path) && !req.path.startsWith('/assets/') && !req.path.startsWith('/favicon')) return res.status(404).end();
+    if (!profile.storage && !['/', '/portal', '/portal/login', '/portal/logout', '/set-password', '/healthz', '/version', '/api/version', '/portal/legacy-inventory', '/portal/bridge-diagnostics'].includes(req.path) && !req.path.startsWith('/assets/') && !req.path.startsWith('/favicon')) return res.status(404).end();
     next();
   });
   app.get(['/version', '/api/version'], (_req, res) => res.set('Cache-Control', 'no-store').json(PV.release));
@@ -151,7 +168,7 @@ function install(app, { env = process.env, secret, loadTenants, who, setLegacySe
     const { token, password, password2 } = req.body;
     const render = error => req.get('accept') === 'application/json' ? res.json({ ok: false, error }) : res.send(PV.password({ profile: req.portalProfile, csrf: req.portalCsrf, error }));
     if (typeof password !== 'string' || password.length < 12 || password.length > 256 || password !== password2) { res.status(400); return render('Use 12–256 characters and enter the same password twice.'); }
-    if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{16,512}$/.test(token)) { res.status(400); return render('This link is invalid or expired. Please ask our office for a new link.'); }
+    if (!validTenantToken(token)) { res.status(400); return render('This link is invalid or expired. Please ask our office for a new link.'); }
     const r = await callAdmin({ action: 'set_password', token, password });
     if (r.status === 200 && r.json.ok) {
       res.append('Set-Cookie', cookieValue(SESSION, '', 0));
@@ -161,13 +178,20 @@ function install(app, { env = process.env, secret, loadTenants, who, setLegacySe
     res.status(r.status >= 500 ? 503 : 400);
     render(r.status >= 500 ? 'We could not save your password. Please try again shortly.' : 'This link is invalid or expired. Please ask our office for a new link.');
   });
+  // Authenticated, read-only probe through the actual public -> admin bridge. An
+  // unsupported action returns 400 only after admin authenticates the shared secret.
+  app.get('/portal/bridge-diagnostics', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (!env.STORAGE_SIGNUP_SECRET || !equal(req.get('x-storage-signup-secret'), env.STORAGE_SIGNUP_SECRET)) return res.status(404).end();
+    if (limited('diagnostic:' + req.ip, 6, 60000)) return res.status(429).end();
+    const r = await callAdmin({ action: 'bridge_probe' });
+    res.json({ configured: true, status: r.status, ...r.diagnostic });
+  });
   // Counts only, no tenant identities or hashes. Used for the requested compatibility inventory.
   app.get('/portal/legacy-inventory', (req, res) => {
     res.set('Cache-Control', 'no-store');
     if (!env.STORAGE_SIGNUP_SECRET || !equal(req.get('x-storage-signup-secret'), env.STORAGE_SIGNUP_SECRET)) return res.status(404).end();
-    const tenants = loadTenants();
-    res.json({ count: tenants.length, scryptCredentials: tenants.filter(t => /^scrypt\$/.test(t.passwordHash || '')).length,
-      pendingSignups: tenants.filter(t => t.pendingSignupId).length, withUnits: tenants.filter(t => t.unit).length });
+    res.json(getLegacyInventory());
   });
   app.use((req, res, next) => {
     // Express routes ignore case and accept a trailing slash. Apply the security
@@ -177,4 +201,4 @@ function install(app, { env = process.env, secret, loadTenants, who, setLegacySe
   });
   app.get('/', (req, res, next) => req.portalProfile.storage ? next() : res.redirect(302, '/portal'));
 }
-module.exports = { install, profileFor, bridgeClient, rateLimiter, pack, unpack };
+module.exports = { install, profileFor, bridgeClient, rateLimiter, pack, unpack, readLegacyInventory };
