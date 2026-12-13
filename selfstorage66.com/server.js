@@ -31,7 +31,12 @@ const admin = S.adminClient();
 
 const app = express();
 app.disable("x-powered-by");
-app.set("trust proxy", true);
+app.set("trust proxy", 1);
+const cookie = (req, n) => (req.get("cookie") || "").split(/;\s*/).map((c) => c.split("=")).find(([k]) => k === n)?.[1];
+const who = (req) => L.readSession(cookie(req, "ss66"), SESSION_SECRET);
+const setSession = (req, res, email) => res.append("Set-Cookie", `ss66=${L.makeSession(email, SESSION_SECRET)}; HttpOnly;${req.secure ? " Secure;" : ""} SameSite=Lax; Path=/; Max-Age=28800`);
+require("./tenant-portal").install(app, { secret: SESSION_SECRET, loadTenants, who, setLegacySession: setSession, payEnabled });
+
 app.get("/healthz", (_q, r) => r.send("ok"));
 const ICONS = { "/favicon.ico": "favicon.ico", "/favicon.svg": "favicon.svg", "/favicon-32.png": "favicon-32.png", "/apple-touch-icon.png": "apple-touch-icon.png" };
 for (const [route, file] of Object.entries(ICONS)) app.get(route, (_q, res) => res.sendFile(path.join(__dirname, "assets", file), { maxAge: "7d" }));
@@ -56,9 +61,6 @@ app.post("/portal/stripe-webhook", express.raw({ type: "*/*", limit: "1mb" }), (
 });
 
 app.use(express.urlencoded({ extended: false, limit: "20kb" }));
-const cookie = (req, n) => (req.get("cookie") || "").split(/;\s*/).map((c) => c.split("=")).find(([k]) => k === n)?.[1];
-const who = (req) => L.readSession(cookie(req, "ss66"), SESSION_SECRET);
-
 app.get("/", (_q, res) => res.send(V.home({ rateText, ...homeFlags() })));
 
 const hits = new Map();
@@ -91,7 +93,7 @@ app.post("/book", async (req, res) => {
 // ── Online self sign-up (SOP-12980) ─────────────────────────────────────────────
 // Off by default. The live site keeps the request form until Jean turns it on (SELF_SIGNUP_MODE=live, which also needs payment).
 const signupOn = (req, res, next) => (S.mode() === "off" ? res.status(404).send(V.page("Not found", `<div class="wrap"><h1>Page not found</h1><p><a href="/">Back to the home page</a></p></div>`)) : next());
-const setSession = (req, res, email) => res.set("Set-Cookie", `ss66=${L.makeSession(email, SESSION_SECRET)}; HttpOnly;${req.secure ? " Secure;" : ""} SameSite=Lax; Path=/; Max-Age=28800`);
+
 
 app.get("/rent", signupOn, (_q, res) => res.send(V.rentPage({ mode: S.mode(), rateText })));
 
@@ -228,23 +230,8 @@ app.get("/rent/done/:id", signupOn, async (req, res) => {
   res.redirect(303, "/portal");
 });
 
-app.get("/portal", (req, res) => {
-  const email = who(req);
-  const t = email && loadTenants().find((x) => x.email === email);
-  if (!t) return res.send(V.portalLogin({}));
-  res.send(V.portalHome({ tenant: t, payEnabled, flash: req.query.paid ? "Thank you. Your payment shows below once the card company confirms it." : "" }));
-});
-app.post("/portal/login", (req, res) => {
-  if (limited("login:" + req.ip, 20)) return res.status(429).send(V.portalLogin({ error: "Too many attempts. Try again later." }));
-  const email = String(req.body.email || "").trim().toLowerCase();
-  const t = loadTenants().find((x) => x.email === email);
-  const ok = L.verifyPassword(req.body.password, t ? t.passwordHash : L.hashPassword("x", "00")); // constant-ish work either way
-  if (!t || !ok) return res.status(401).send(V.portalLogin({ error: "That email and password do not match." }));
-  res.set("Set-Cookie", `ss66=${L.makeSession(email, SESSION_SECRET)}; HttpOnly;${req.secure ? " Secure;" : ""} SameSite=Lax; Path=/; Max-Age=28800`);
-  res.redirect(303, "/portal");
-});
-app.post("/portal/logout", (_q, res) => { res.set("Set-Cookie", "ss66=; HttpOnly; Path=/; Max-Age=0"); res.redirect(303, "/portal"); });
 app.post("/portal/pay", async (req, res) => {
+  if (cookie(req, "__Host-tenant")) return res.redirect(303, "/portal");
   const email = who(req), t = email && loadTenants().find((x) => x.email === email);
   if (!t) return res.redirect(303, "/portal");
   if (!payEnabled || !(t.balanceCents > 0)) return res.redirect(303, "/portal");
@@ -258,5 +245,14 @@ app.post("/portal/pay", async (req, res) => {
   res.redirect(303, j.url);
 });
 
-if (require.main === module) app.listen(process.env.PORT || 3000, process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1", () => console.log("selfstorage66 up", { payEnabled, rateText }));
+// Parser and request errors never echo a URL, token, password or provider body.
+app.use((err, _req, res, _next) => res.status(err.status === 413 ? 413 : 400).send('We could not process this request. Please reload and try again.'));
+if (require.main === module) app.listen(process.env.PORT || 3000, process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1", () => {
+  const tenants = loadTenants();
+  console.log("selfstorage66 up", { payEnabled, rateText });
+  // Operational counts only: no tenant identity, password, hash or link token in logs.
+  console.log("legacy tenant inventory", JSON.stringify({ sourceExists: fs.existsSync(TENANTS), count: tenants.length,
+    scryptCredentials: tenants.filter(t => /^scrypt\$/.test(t.passwordHash || "")).length,
+    withUnits: tenants.filter(t => t.unit).length, pendingSignups: tenants.filter(t => t.pendingSignupId).length }));
+});
 module.exports = app;

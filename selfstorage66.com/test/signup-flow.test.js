@@ -57,7 +57,7 @@ test('details → payment → S2 → signing → portal, with unpaid and cross-b
     process.env.SELF_SIGNUP_MODE = 'live';
     r = await request('/rent'); assert.equal(r.status, 404);
     process.env.SELF_SIGNUP_MODE = 'test'; process.env.NODE_ENV = 'production';
-    r = await request('/rent'); assert.equal(r.status, 404);
+    r = await request('/rent'); assert.equal(r.status, 421); // production rejects the local test host
   } finally {
     global.fetch = fetchOriginal;
     await new Promise(r => server.close(r));

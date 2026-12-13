@@ -58,3 +58,15 @@ table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid var(--li
 @media(max-width:780px){.kv{grid-template-columns:1fr}.kv div{border-right:0;border-bottom:1px solid var(--line)}}
 
 .hero p.online{color:var(--navy);font-size:1rem;margin-top:14px}.note{margin-top:16px}
+
+/* SOP-13037: fixed equal columns = 0% outlier growth, below the shared 20% cap. */
+:root{--table-outlier-growth-cap:20%}
+.table-scroll{max-width:100%;overflow-x:auto}
+.table-scroll table{table-layout:fixed;min-width:640px}
+td,th{overflow-wrap:anywhere;white-space:normal}
+.lease h2,.lease p,.kv span{overflow-wrap:anywhere}
+.portal .kv>div{min-width:0}
+[hidden]{display:none!important}
+@media(max-width:780px){.nav nav a.on{display:block}}
+
+.rent-step{display:block}

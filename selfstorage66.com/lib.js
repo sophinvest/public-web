@@ -23,7 +23,7 @@ function readSession(token, secret, now = Date.now()) {
   const [body, sig] = String(token || "").split(".");
   if (!body || !sig) return null;
   const good = sign(body, secret);
-  if (sig.length !== good.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(good))) return null;
+  if (Buffer.byteLength(sig) !== Buffer.byteLength(good) || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(good))) return null;
   try {
     const p = JSON.parse(Buffer.from(body, "base64url").toString());
     return p.x > now ? p.e : null;

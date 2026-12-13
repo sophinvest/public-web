@@ -1,0 +1,175 @@
+// Shared tenant portal (SOP-13051). Admin alone authenticates person-linked tenants
+// and selects leases. Legacy storage identities remain separate until verified migration.
+const crypto = require('node:crypto');
+const express = require('express');
+const L = require('./lib');
+const V = require('./views');
+const PV = require('./tenant-views');
+const HOURS8 = 8 * 3600e3;
+const SESSION = '__Host-tenant';
+const CSRF = '__Host-tenant-csrf';
+const profiles = {
+  'selfstorage66.com': { storage: true, name: 'SelfStorage66' },
+  'www.selfstorage66.com': { storage: true, name: 'SelfStorage66' },
+  'selfstorage66-com.51-81-243-93.sslip.io': { storage: true, name: 'SelfStorage66' },
+  'tenant.sophinvest.com': { storage: false, name: 'Sophinvest' },
+};
+function profileFor(req, env = process.env) {
+  const host = String(req.headers.host || '').toLowerCase();
+  if (profiles[host]) return { ...profiles[host], host, origin: 'https://' + host };
+  if (env.NODE_ENV !== 'production' && /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host)) {
+    return { storage: true, name: 'SelfStorage66', host, origin: 'http://' + host };
+  }
+  return null;
+}
+function cookie(req, name) {
+  return (req.headers.cookie || '').split(/;\s*/).find(x => x.startsWith(name + '='))?.slice(name.length + 1);
+}
+function equal(a, b) {
+  return typeof a === 'string' && typeof b === 'string' && Buffer.byteLength(a) === Buffer.byteLength(b) &&
+    crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+}
+function pack(value, host, secret, ttl = HOURS8) {
+  return L.makeSession(JSON.stringify({ host, value }), secret, ttl);
+}
+function unpack(token, host, secret) {
+  try { const p = JSON.parse(L.readSession(token, secret)); return p.host === host ? p.value : null; } catch { return null; }
+}
+const cookieValue = (name, value, age = 28800) => `${name}=${value}; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=${age}`;
+function bridgeClient(env = process.env, fetchImpl = fetch) {
+  // Fixed destination: neither a browser nor an environment URL can send the bridge secret elsewhere.
+  return async body => {
+    if (!env.STORAGE_SIGNUP_SECRET) return { status: 503, json: {} };
+    try {
+      const r = await fetchImpl('https://admin.sophinvest.com/api/tenant-portal', {
+        method: 'POST', redirect: 'error', cache: 'no-store',
+        headers: { 'content-type': 'application/json', 'x-storage-signup-secret': env.STORAGE_SIGNUP_SECRET },
+        body: JSON.stringify(body), signal: AbortSignal.timeout(15000),
+      });
+      // Bound the response as well as the request; never log provider bodies.
+      let text = '', bytes = 0; const decoder = new TextDecoder();
+      for await (const part of r.body) {
+        bytes += part.length;
+        if (bytes > 2 * 1024 * 1024) throw new Error('size');
+        text += decoder.decode(part, { stream: true });
+      }
+      return { status: r.status, json: JSON.parse(text + decoder.decode()) };
+    } catch { return { status: 503, json: {} }; }
+  };
+}
+function rateLimiter() {
+  const hits = new Map();
+  return (key, max, windowMs = 15 * 60e3) => {
+    const now = Date.now();
+    for (const [k, v] of hits) if (v.until <= now) hits.delete(k);
+    if (!hits.has(key)) {
+      if (hits.size >= 10000) return true; // bounded memory; fail closed under a distributed flood
+      hits.set(key, { n: 0, until: now + windowMs });
+    }
+    return ++hits.get(key).n > max;
+  };
+}
+function install(app, { env = process.env, secret, loadTenants, who, setLegacySession, payEnabled, callAdmin = bridgeClient(env) }) {
+  const limited = rateLimiter();
+  app.use((req, res, next) => {
+    const profile = profileFor(req, env);
+    if (!profile) return res.status(421).send('Unknown host');
+    req.portalProfile = profile;
+    // General portal never exposes storage sign-up, booking or payment flows.
+    if (!profile.storage && !['/', '/portal', '/portal/login', '/portal/logout', '/set-password', '/healthz', '/version', '/api/version', '/portal/legacy-inventory'].includes(req.path) && !req.path.startsWith('/assets/') && !req.path.startsWith('/favicon')) return res.status(404).end();
+    next();
+  });
+  app.get(['/version', '/api/version'], (_req, res) => res.set('Cache-Control', 'no-store').json(PV.release));
+  const router = express.Router();
+  router.use((req, res, next) => {
+    res.set({ 'Cache-Control': 'no-store, max-age=0', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" });
+    let csrf = cookie(req, CSRF);
+    if (!unpack(csrf, req.portalProfile.host, secret)) {
+      csrf = pack(crypto.randomBytes(24).toString('hex'), req.portalProfile.host, secret);
+      res.append('Set-Cookie', cookieValue(CSRF, csrf));
+    }
+    req.portalCsrf = csrf;
+    next();
+  });
+  router.use(express.urlencoded({ extended: false, limit: '8kb', parameterLimit: 10 }));
+  router.use((req, res, next) => {
+    if (req.method !== 'POST') return next();
+    if (req.get('origin') !== req.portalProfile.origin || req.get('sec-fetch-site') === 'cross-site' ||
+      !equal(req.body?.csrf, cookie(req, CSRF)) || !unpack(cookie(req, CSRF), req.portalProfile.host, secret)) return res.status(403).send('Please reload the page and try again.');
+    if (limited(req.ip, 30)) return res.status(429).send('Too many attempts. Try again later.');
+    next();
+  });
+  const login = (req, res, opts = {}) => res.send(PV.login({ profile: req.portalProfile, csrf: req.portalCsrf, ...opts }));
+  const setSession = (req, res, session) => res.append('Set-Cookie', cookieValue(SESSION, pack(session, req.portalProfile.host, secret)));
+  router.get('/portal', async (req, res) => {
+    const session = unpack(cookie(req, SESSION), req.portalProfile.host, secret);
+    if (session) {
+      if (limited('read:' + req.ip, 120)) return res.status(429).send('Too many requests. Try again later.');
+      const r = await callAdmin({ action: 'overview', session });
+      if (r.status === 200 && r.json.ok && Array.isArray(r.json.leases)) return res.send(PV.overview({ data: r.json, profile: req.portalProfile, csrf: req.portalCsrf }));
+      if (r.status !== 401) return res.status(503).send(PV.message({ profile: req.portalProfile, text: 'Your account is temporarily unavailable. Please try again shortly.' }));
+      res.append('Set-Cookie', cookieValue(SESSION, '', 0));
+      return login(req, res, { error: 'Please log in again.' });
+    }
+    if (req.portalProfile.storage) {
+      const email = who(req), t = email && loadTenants().find(x => x.email === email);
+      if (t) return res.send(V.portalHome({ tenant: t, payEnabled, csrf: req.portalCsrf, flash: req.query.paid ? 'Thank you. Your payment shows below once the card company confirms it.' : '' }));
+    }
+    login(req, res, { info: req.query.password === 'updated' ? 'Your password is saved. Please log in.' : '' });
+  });
+  router.post('/portal/login', async (req, res) => {
+    const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const password = req.body.password;
+    if (!email || email.length > 254 || typeof password !== 'string' || !password.length || password.length > 256) return login(req, res.status(401), { error: 'That email and password do not match.' });
+    const r = await callAdmin({ action: 'login', email, password });
+    if (r.status === 200 && r.json.ok && typeof r.json.session === 'string' && r.json.session.length <= 3000) {
+      setSession(req, res, r.json.session);
+      res.append('Set-Cookie', 'ss66=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0');
+      return res.redirect(303, '/portal');
+    }
+    // Explicit storage-only compatibility path. It cannot authenticate a general portal visitor,
+    // accept a person UUID, or substitute JSON balances for an authenticated admin session.
+    const t = req.portalProfile.storage && loadTenants().find(x => x.email === email);
+    if (t && L.verifyPassword(password, t.passwordHash)) {
+      res.append('Set-Cookie', cookieValue(SESSION, '', 0));
+      setLegacySession(req, res, email);
+      return res.redirect(303, '/portal');
+    }
+    login(req, res.status(r.status >= 500 ? 503 : 401), { error: r.status >= 500 ? 'Login is temporarily unavailable. Please try again shortly.' : 'That email and password do not match.' });
+  });
+  router.post('/portal/logout', (_req, res) => {
+    res.append('Set-Cookie', cookieValue(SESSION, '', 0));
+    res.append('Set-Cookie', cookieValue(CSRF, '', 0));
+    res.append('Set-Cookie', 'ss66=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0');
+    res.redirect(303, '/portal');
+  });
+  // Tokens are captured by a first-party script and removed from the address before rendering
+  // the password form. They never appear in server-rendered HTML, redirects or referrers.
+  router.get('/set-password', (req, res) => res.send(PV.password({ profile: req.portalProfile, csrf: req.portalCsrf })));
+  router.post('/set-password', async (req, res) => {
+    const { token, password, password2 } = req.body;
+    const render = error => req.get('accept') === 'application/json' ? res.json({ ok: false, error }) : res.send(PV.password({ profile: req.portalProfile, csrf: req.portalCsrf, error }));
+    if (typeof password !== 'string' || password.length < 12 || password.length > 256 || password !== password2) { res.status(400); return render('Use 12–256 characters and enter the same password twice.'); }
+    if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{16,512}$/.test(token)) { res.status(400); return render('This link is invalid or expired. Please ask our office for a new link.'); }
+    const r = await callAdmin({ action: 'set_password', token, password });
+    if (r.status === 200 && r.json.ok) {
+      res.append('Set-Cookie', cookieValue(SESSION, '', 0));
+      res.append('Set-Cookie', 'ss66=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0');
+      return req.get('accept') === 'application/json' ? res.json({ ok: true, location: '/portal?password=updated' }) : res.redirect(303, '/portal?password=updated');
+    }
+    res.status(r.status >= 500 ? 503 : 400);
+    render(r.status >= 500 ? 'We could not save your password. Please try again shortly.' : 'This link is invalid or expired. Please ask our office for a new link.');
+  });
+  // Counts only, no tenant identities or hashes. Used for the requested compatibility inventory.
+  app.get('/portal/legacy-inventory', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (!env.STORAGE_SIGNUP_SECRET || !equal(req.get('x-storage-signup-secret'), env.STORAGE_SIGNUP_SECRET)) return res.status(404).end();
+    const tenants = loadTenants();
+    res.json({ count: tenants.length, scryptCredentials: tenants.filter(t => /^scrypt\$/.test(t.passwordHash || '')).length,
+      pendingSignups: tenants.filter(t => t.pendingSignupId).length, withUnits: tenants.filter(t => t.unit).length });
+  });
+  app.use((req, res, next) => (req.path === '/set-password' || req.path === '/portal' || (req.path.startsWith('/portal/') && req.path !== '/portal/stripe-webhook')) ? router(req, res, next) : next());
+  app.get('/', (req, res, next) => req.portalProfile.storage ? next() : res.redirect(302, '/portal'));
+}
+module.exports = { install, profileFor, bridgeClient, rateLimiter, pack, unpack };

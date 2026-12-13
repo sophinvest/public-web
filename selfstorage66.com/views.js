@@ -5,6 +5,9 @@ const fs = require("fs");
 const path = require("path");
 const { esc } = require("./lib");
 const { siteMapSvg, unitNumber } = require("./sitemap");
+let release = { build: 'local', sha: 'local' };
+try { release = require('./release.json'); } catch {}
+const buildFooter = () => `<div class="wrap fine">Build #${esc(release.build)} (${esc(release.sha.slice(0, 7))})</div>`;
 const PHONE = "505-375-3883", TEL = "tel:+15053753883";
 const ADDRESS = "1943 Old US 66 (NM 333), Edgewood, NM 87015"; // Jean, SOP-12979: Old US 66 is how it is known; NM 333 in parentheses so people with that address find it
 const asset = (f) => fs.readFileSync(path.join(__dirname, "illustrations", f), "utf8");
@@ -14,7 +17,7 @@ const page = (title, body, active = "") => `<!doctype html><html lang="en"><head
 <link rel="preload" href="/assets/Inter-400.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/assets/site.css"><link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png"></head><body>
 <header class="nav"><a class="brand" href="/"><i>66</i>SelfStorage66</a><nav><a${active === "home" ? ' class="on"' : ""} href="/">Rent a unit</a><a${active === "portal" ? ' class="on"' : ""} href="/portal">Tenant portal</a><a class="call" href="${TEL}">${PHONE}</a></nav></header>
 ${body}
-<footer><div class="wrap"><span>Edgewood Center · ${esc(ADDRESS)}</span><a href="${TEL}">${PHONE}</a></div></footer></body></html>`;
+<footer><div class="wrap"><span>Edgewood Center · ${esc(ADDRESS)}</span><a href="${TEL}">${PHONE}</a></div>${buildFooter()}</footer></body></html>`;
 
 // The promises on this page follow the real switches: signupOn = SELF_SIGNUP_MODE is test/live (/rent exists), payEnabled = online payment is on.
 function home({ rateText, errors = {}, values = {}, result, signupOn = false, payEnabled = false }) {
@@ -50,7 +53,7 @@ ${error ? `<div class="banner warn"><b>${esc(error)}</b></div>` : ""}${info ? `<
 }
 
 const money = (c) => (c == null ? "Not available" : `$${(c / 100).toFixed(2)}`);
-function portalHome({ tenant, payEnabled, flash }) {
+function portalHome({ tenant, payEnabled, flash, csrf }) {
   const rows = (tenant.payments || []).map((p) => `<tr><td>${esc(p.date)}</td><td>${money(p.amountCents)}</td><td>${esc(p.status)}</td></tr>`).join("");
   const due = tenant.balanceCents;
   const unitNo = unitNumber(tenant.unit);
@@ -62,13 +65,13 @@ function portalHome({ tenant, payEnabled, flash }) {
 ${flash ? `<div class="banner ok" style="margin-top:16px">${esc(flash)}</div>` : ""}
 <div class="kv"><div><small>Unit</small><b>${esc(tenant.unit || "Not yet assigned")}</b></div><div><small>Monthly rent</small><b>${money(tenant.rentCents)}</b></div><div><small>Balance due</small><b>${money(due)}</b></div></div>
 <div class="card"><p class="legend" style="margin-top:0">Balance is entered by our office and may not include very recent payments.</p>
-${payEnabled && due > 0 ? `<form method="post" action="/portal/pay"><button type="submit" class="btn">Pay ${money(due)} securely</button></form>`
+${payEnabled && due > 0 ? `<form method="post" action="/portal/pay"><input type="hidden" name="csrf" value="${esc(csrf)}"><button type="submit" class="btn">Pay ${money(due)} securely</button></form>`
  : `<button class="btn" disabled>Pay online</button><p class="fine">${payEnabled ? "Nothing is due right now." : "Online payment is not switched on yet. No payment can be taken on this page. Please call " + PHONE + " to pay."}</p>`}</div>
 <div class="card"><h2>Before you go to your unit</h2><p style="margin:0">Bring your own lock. We do not provide locks.</p></div>
 ${map}
 ${movein}
-<div class="card"><h2>Payment history</h2>${rows ? `<table><tr><th>Date</th><th>Amount</th><th>Status</th></tr>${rows}</table>` : "<p>No payments recorded through this portal yet.</p>"}</div>
-<form method="post" action="/portal/logout"><button type="submit" class="btn ghost" style="margin:0">Log out</button></form></div>`, "portal");
+<div class="card"><h2>Payment history</h2>${rows ? `<div class="table-scroll"><table><tr><th>Date</th><th>Amount</th><th>Status</th></tr>${rows}</table></div>` : "<p>No payments recorded through this portal yet.</p>"}</div>
+<form method="post" action="/portal/logout"><input type="hidden" name="csrf" value="${esc(csrf)}"><button type="submit" class="btn ghost" style="margin:0">Log out</button></form></div>`, "portal");
 }
 
 // ── Online self sign-up (SOP-12980). Only reachable when SELF_SIGNUP_MODE is "test" or "live". ──
@@ -146,4 +149,4 @@ function rentMessage({ title, message, link }) {
   return page(title + " · SelfStorage66", `<div class="wrap"><div class="login"><h1>${esc(title)}</h1><p class="sub">${esc(message)}</p>${link ? `<p><a class="btn" href="${esc(link.href)}">${esc(link.text)}</a></p>` : ""}<p class="note">Questions? Call <a href="${TEL}">${PHONE}</a>.</p></div></div>`, "home");
 }
 
-module.exports = { home, portalLogin, portalHome, page, rentPage, pickPage, signPage, rentMessage, paymentPage };
+module.exports = { home, portalLogin, portalHome, page, rentPage, pickPage, signPage, rentMessage, paymentPage, buildFooter };

@@ -1,8 +1,10 @@
 FROM node:22-alpine
 WORKDIR /app
-COPY package.json ./
-RUN npm install --omit=dev --no-audit --no-fund
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund
 COPY . .
+ARG SOURCE_COMMIT
+RUN SOURCE_COMMIT="$SOURCE_COMMIT" node -e 'require("fs").writeFileSync("release.json", JSON.stringify({build:Math.floor(Date.now()/1000),sha:process.env.SOURCE_COMMIT||"unknown",releaseNotes:"Shared tenant login, password links and lease balances"}))'
 RUN mkdir -p /data && chown -R node:node /data
 ENV NODE_ENV=production PORT=3000 DATA_DIR=/data
 EXPOSE 3000

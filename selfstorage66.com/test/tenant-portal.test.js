@@ -1,0 +1,141 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const express = require('express');
+const http = require('node:http');
+const fs = require('node:fs');
+const P = require('../tenant-portal');
+const L = require('../lib');
+const V = require('../tenant-views');
+const storage = 'selfstorage66.com', general = 'tenant.sophinvest.com';
+function harness(callAdmin, env = { NODE_ENV: 'production', STORAGE_SIGNUP_SECRET: 'test-bridge' }) {
+  const app = express();
+  const tenants = [{ email: 'legacy@example.com', name: 'Legacy', unit: 'S3', passwordHash: L.hashPassword('legacy-password') }];
+  P.install(app, { env, secret: 'local-session-secret', loadTenants: () => tenants,
+    who: req => L.readSession((req.headers.cookie || '').match(/ss66=([^;]+)/)?.[1], 'legacy'),
+    setLegacySession: (_req, res, email) => res.append('Set-Cookie', 'ss66=' + L.makeSession(email, 'legacy') + '; HttpOnly; Secure; Path=/'), payEnabled: false, callAdmin });
+  app.get('/', (_req, res) => res.send('storage home'));
+  app.post('/portal/pay', (_req, res) => res.send('payment gate'));
+  app.post('/portal/stripe-webhook', (_req, res) => res.send('webhook boundary'));
+  app.get('/rent', (_req, res) => res.send('storage signup'));
+  app.use((_err, _req, res, _next) => res.status(413).send('Request too large'));
+  const server = app.listen(0, '127.0.0.1');
+  const ready = new Promise(r => server.once('listening', r));
+  async function request(path, { host = general, method = 'GET', body, cookie, origin = 'https://' + host, headers = {} } = {}) {
+    await ready;
+    return new Promise((resolve, reject) => {
+      const req = http.request({ hostname: '127.0.0.1', port: server.address().port, path, method,
+        headers: { Host: host, Origin: origin, ...headers, ...(cookie ? { Cookie: cookie } : {}), ...(body ? { 'content-type': 'application/x-www-form-urlencoded' } : {}) } }, res => {
+        let text = ''; res.on('data', d => text += d); res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text }));
+      }); req.on('error', reject); req.end(body ? new URLSearchParams(body).toString() : undefined);
+    });
+  }
+  const close = () => new Promise(r => server.close(r));
+  return { request, close };
+}
+const cookies = r => (r.headers['set-cookie'] || []).map(c => c.split(';')[0]).join('; ');
+const csrf = r => r.text.match(/name="csrf" value="([^"]+)"/)[1];
+const rows = [{ id: 'a', propertyAddress: 'One property', unitLabel: 'A', status: 'active', startDate: '2026-01-01', endDate: null,
+  rentSchedule: [{ start_date: '2026-01-01', amount: '100.00' }], balanceDue: '123.45', depositHeld: '200.00', ledger: [{ date: '2026-12-01', description: '<script>bad()</script>' + ' long description'.repeat(20), debit: '150.00', credit: '26.55', balance: '123.45' }] },
+  { id: 'b', propertyAddress: 'Another property', unitLabel: 'B', status: 'active', balanceDue: '-2.00', depositHeld: '0.00', ledger: [] }];
+test('trusted hosts, CSRF, admin bridge, host-bound sessions and canonical multiple leases', async () => {
+  const calls = [];
+  const h = harness(async body => { calls.push(body); return body.action === 'login' ? { status: 200, json: { ok: true, session: 'admin-session', personId: 'ignored' } } : { status: 200, json: { ok: true, name: 'Tenant', leases: rows } }; });
+  try {
+    assert.equal((await h.request('/portal', { host: 'evil.example' })).status, 421);
+    assert.equal((await h.request('/portal', { host: 'evil.example', headers: { 'x-forwarded-host': general } })).status, 421);
+    assert.equal((await h.request('/rent')).status, 404);
+    assert.equal((await h.request('/')).headers.location, '/portal');
+    assert.equal((await h.request('/', { host: storage })).text, 'storage home');
+    assert.equal((await h.request('/rent', { host: storage })).text, 'storage signup');
+    const page = await h.request('/portal');
+    assert.match(page.text, /Sophinvest/); assert.doesNotMatch(page.text, /Edgewood/);
+    assert.equal(page.headers['cache-control'], 'no-store, max-age=0');
+    const base = { method: 'POST', cookie: cookies(page), body: { csrf: csrf(page), email: 'a@example.com', password: 'correct-password' } };
+    assert.equal((await h.request('/portal/login', { ...base, origin: 'https://evil.example' })).status, 403);
+    assert.equal((await h.request('/portal/login', { ...base, origin: '' })).status, 403);
+    assert.equal((await h.request('/portal/login', { ...base, body: { ...base.body, csrf: 'forged' } })).status, 403);
+    assert.equal(calls.length, 0);
+    const signed = await h.request('/portal/login', base);
+    assert.equal(signed.status, 303);
+    assert.match(signed.headers['set-cookie'][0], /Secure; HttpOnly; SameSite=Strict; Path=\/; Max-Age=28800/);
+    assert.doesNotMatch(signed.headers['set-cookie'].join(''), /Domain=/);
+    assert.equal(calls[0].action, 'login');
+    const sessionCookie = cookies(signed);
+    const overview = await h.request('/portal?personId=other&leaseId=other', { cookie: sessionCookie });
+    assert.match(overview.text, /One property/); assert.match(overview.text, /Another property/);
+    assert.match(overview.text, /2026-01-01: \$100.00/); assert.match(overview.text, /\$123.45/); assert.match(overview.text, /\$-2.00/);
+    assert.match(overview.text, /&lt;script&gt;/); assert.doesNotMatch(overview.text, /<script>bad/);
+    assert.deepEqual(calls[1], { action: 'overview', session: 'admin-session' });
+    const cross = await h.request('/portal', { host: storage, cookie: sessionCookie });
+    assert.match(cross.text, /Log in/); assert.doesNotMatch(cross.text, /One property/);
+    const other = await h.request('/portal'); assert.doesNotMatch(other.text, /One property/);
+    const forged = await h.request('/portal', { cookie: '__Host-tenant=other-person-uuid' }); assert.doesNotMatch(forged.text, /One property/);
+    const out = await h.request('/portal/logout', { ...base, cookie: cookies(page) + '; ' + sessionCookie });
+    assert.equal(out.status, 303); assert.match(out.headers['set-cookie'].join(''), /Max-Age=0/);
+    assert.equal((await h.request('/portal/pay', { ...base, host: storage, origin: 'https://evil.example' })).status, 403);
+  } finally { await h.close(); }
+});
+test('set-password validates length, invalid/used/expired links, preserves errors and never signs in', async () => {
+  let result = { status: 400, json: { error: 'internal details must never render' } }, calls = 0;
+  const h = harness(async body => { assert.equal(body.action, 'set_password'); calls++; return result; });
+  try {
+    const page = await h.request('/set-password?token=TOPSECRET_LINK_TOKEN');
+    assert.doesNotMatch(page.text, /TOPSECRET_LINK_TOKEN/); assert.equal(page.headers['referrer-policy'], 'no-referrer');
+    assert.match(page.headers['content-security-policy'], /frame-ancestors 'none'/);
+    const opts = { method: 'POST', cookie: cookies(page), headers: { accept: 'application/json' }, body: { csrf: csrf(page), token: 'expired_or_used_token', password: 'long-password-123', password2: 'long-password-123' } };
+    const bad = await h.request('/set-password', opts); assert.equal(bad.status, 400); assert.match(bad.text, /invalid or expired/); assert.doesNotMatch(bad.text, /internal/);
+    for (const pw of ['short', 'x'.repeat(257)]) {
+      assert.equal((await h.request('/set-password', { ...opts, body: { ...opts.body, password: pw, password2: pw } })).status, 400);
+    }
+    assert.equal(calls, 1);
+    result = { status: 200, json: { ok: true } };
+    const good = await h.request('/set-password', opts); assert.equal(good.status, 200); assert.equal(JSON.parse(good.text).location, '/portal?password=updated');
+    assert.match(good.headers['set-cookie'].join(''), /__Host-tenant=;.*Max-Age=0/);
+    assert.doesNotMatch(good.text, /long-password|expired_or_used_token/);
+    assert.equal((await h.request('/set-password', { ...opts, body: { ...opts.body, password: 'x'.repeat(10000) } })).status, 413);
+  } finally { await h.close(); }
+});
+test('legacy storage credentials remain storage-only; webhook and payment boundaries remain', async () => {
+  const h = harness(async () => ({ status: 401, json: {} }));
+  try {
+    const page = await h.request('/portal', { host: storage });
+    const opts = { host: storage, method: 'POST', cookie: cookies(page), body: { csrf: csrf(page), email: 'legacy@example.com', password: 'legacy-password' } };
+    const signed = await h.request('/portal/login', opts); assert.equal(signed.status, 303);
+    const account = await h.request('/portal', { host: storage, cookie: cookies(signed) }); assert.match(account.text, /S3/); assert.match(account.text, /Bring your own lock/);
+    const generalPage = await h.request('/portal');
+    const denied = await h.request('/portal/login', { ...opts, host: general, cookie: cookies(generalPage), body: { ...opts.body, csrf: csrf(generalPage) } }); assert.equal(denied.status, 401);
+    assert.equal((await h.request('/portal/stripe-webhook', { host: storage, method: 'POST' })).text, 'webhook boundary');
+    assert.equal((await h.request('/portal/pay', { host: storage, method: 'POST' })).status, 403);
+    assert.equal((await h.request('/portal/legacy-inventory', { host: storage })).status, 404);
+    const inventory = await h.request('/portal/legacy-inventory', { host: storage, headers: { 'x-storage-signup-secret': 'test-bridge' } });
+    assert.deepEqual(JSON.parse(inventory.text), { count: 1, scryptCredentials: 1, pendingSignups: 0, withUnits: 1 });
+  } finally { await h.close(); }
+});
+test('bridge has no admin credential fallback, fixed HTTPS destination, timeout, safe failures', async () => {
+  let seen;
+  const f = async (url, init) => { seen = { url, init }; return new Response(JSON.stringify({ ok: true, name: 'é' })); };
+  assert.equal((await P.bridgeClient({ ADMIN_SECRET: 'never-use' }, f)({ action: 'login' })).status, 503);
+  assert.equal(seen, undefined);
+  const env = { STORAGE_SIGNUP_SECRET: 'bridge-only', ADMIN_SECRET: 'never-use', ADMIN_BASE_URL: 'https://evil.example' };
+  assert.equal((await P.bridgeClient(env, f)({ action: 'overview', session: 'opaque' })).status, 200);
+  assert.equal(seen.url, 'https://admin.sophinvest.com/api/tenant-portal'); assert.equal(seen.init.redirect, 'error');
+  assert.equal(seen.init.headers['x-storage-signup-secret'], 'bridge-only'); assert.equal(seen.init.headers['x-admin-secret'], undefined);
+  assert.ok(seen.init.signal); assert.equal(seen.init.cache, 'no-store');
+  assert.equal((await P.bridgeClient(env, async () => { throw new Error('secret'); })({})).status, 503);
+  const source = fs.readFileSync(require.resolve('../tenant-portal'), 'utf8');
+  assert.doesNotMatch(source, /console\.|env\.ADMIN_SECRET/);
+  const client = fs.readFileSync(require.resolve('../assets/tenant-password.js'), 'utf8');
+  assert.match(client, /history.replaceState/); assert.doesNotMatch(client, /localStorage|sessionStorage|console\./);
+});
+test('rate limits writes; expired sessions and revoked admin sessions fail closed', async () => {
+  const h = harness(async () => ({ status: 401, json: {} }));
+  try {
+    const page = await h.request('/portal'); const opts = { method: 'POST', cookie: cookies(page), body: { csrf: csrf(page), email: 'x@example.com', password: 'wrong' } };
+    for (let i = 0; i < 30; i++) assert.equal((await h.request('/portal/login', opts)).status, 401);
+    assert.equal((await h.request('/portal/login', opts)).status, 429);
+    const signed = P.pack('revoked', general, 'local-session-secret');
+    const revoked = await h.request('/portal', { cookie: '__Host-tenant=' + signed }); assert.match(revoked.text, /Please log in again/);
+    assert.equal(P.unpack(P.pack('expired', general, 's', -1), general, 's'), null);
+    assert.equal(P.unpack(signed + 'x', general, 'local-session-secret'), null);
+  } finally { await h.close(); }
+});
