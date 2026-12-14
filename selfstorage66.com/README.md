@@ -87,11 +87,21 @@ Production proof is read-only; test mail through an injected fixture only.
 Contacts live once in hub-config.js. Until approved public staff contacts exist,
 use the existing inquiry contact pattern; no Edgewood or personal phone numbers.
 
-Imagery: assets/img/winslow-downtown.jpg is Drdev75's “Winslow Arizona Historic
-Downtown”, CC BY-SA 4.0, resized from Wikimedia Commons. Credit, source and license
-are visible on the page. It depicts downtown, not The Hub. The inline accessible
-SVG is a schematic redrawn from the owner's stored floor plan; original prices,
-status labels and tenant names are omitted. No Street View or window-sign mock-up.
+Imagery (SOP-13120): the hero and responsive four-photo gallery bundle WebP
+copies of the real building photos from the Cushman & Wakefield appraisal,
+filed as Photos on property f3504fe3-6b9e-43fe-bc52-f9fcf4047a32 in admin.
+Source attachments: exterior 6f30bb1d-6636-477b-b03c-6b1591db64e0;
+office 03ec5845-deb9-4a11-b473-01f019138f61;
+kitchen 78edd9ff-863f-4e9d-b87d-7c12da04c881;
+bathroom cf244499-5e74-4ae5-9b8d-ddea49748049;
+parking 941cecff-65ca-4981-97c8-622ff66359a7.
+The parking copy is cropped to (320,235)-(709,527) to exclude distant vehicles
+and licence plates. No people, barbershop interior or Street View imagery is
+published. The former downtown stock photo and its credit have been removed.
+Each image has alt text and dimensions; gallery images load lazily.
+The inline accessible SVG remains a schematic redrawn from the owner's stored
+floor plan; original prices, status labels and tenant names are omitted.
+
 ## Home portal routing (SOP-13077)
 
 The shared portal uses the admin broker's derived lease destinations. A single destination redirects after
