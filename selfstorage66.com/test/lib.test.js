@@ -104,10 +104,10 @@ test("portal and sign pages never show a unit before signing", () => {
   assert.ok(/data-unit="S4"/.test(done)); assert.ok(/Move-in/.test(done));
 });
 
-// SOP-12991: home page wording follows the switches.
-test("home page only promises online renting and payment when they are switched on", () => {
+// SOP-12991/SOP-13127: approved rental copy does not enable sign-up or payment.
+test("home page keeps sign-up links and payment display gated with approved rental copy", () => {
   const off = V.home({ rateText: "x" });
-  assert.ok(!/Rent online|Pay rent online/.test(off) && off.includes("Request a unit online") && off.includes("Log in to see your unit and balance") && off.includes('href="#request"'));
+  assert.ok(!off.includes("Pay rent online") && off.includes("Rent a unit online") && off.includes("Log in to see your unit and balance") && off.includes('href="#request"'));
   const live = V.home({ rateText: "x", signupOn: true, payEnabled: true });
   assert.ok(live.includes("Rent online, any time.") && live.includes("Pay rent online") && live.includes('href="/rent"'));
   assert.ok(V.home({ rateText: "x", signupOn: true }).includes("Rent online") && !V.home({ rateText: "x", signupOn: true }).includes("Pay rent online"));
