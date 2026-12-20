@@ -1,0 +1,15 @@
+{
+  "client_id": "https://gottschalk.law/paperclip-mycase-client.json",
+  "client_name": "Paperclip",
+  "redirect_uris": [
+    "https://ai.sophinvest.com/api/tools/oauth/callback"
+  ],
+  "grant_types": [
+    "authorization_code",
+    "refresh_token"
+  ],
+  "response_types": [
+    "code"
+  ],
+  "token_endpoint_auth_method": "none"
+}
